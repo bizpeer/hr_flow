@@ -5,7 +5,7 @@ const { seedFixtures, clearFixtures, findExpenseByTitle, readAttachment, revokeT
 const { workbook: erpWorkbook, opening: erpOpening, movement: erpMovement } = require('../../functions/tests/erp-import-fixtures.cjs');
 
 assertE2EEnvironment();
-const { CSV_TEMPLATE, HEADER_FIELDS } = require('../../functions/payroll-import-schema.mjs');
+const { LEGACY_CSV_TEMPLATE, HEADER_FIELDS } = require('../../functions/payroll-import-schema.mjs');
 
 const attachmentHost = `us-central1-${PROJECT_ID}.cloudfunctions.net`;
 const attachmentEndpoints = new Set(['/uploadCompanyAttachment', '/downloadCompanyAttachment']);
@@ -303,7 +303,7 @@ async function payrollSourceDownload(actor, button, expectedName) {
 }
 function historicalCsv(rows) {
   const cell = value => `"${String(value ?? '').replaceAll('"', '""')}"`;
-  return Buffer.from(CSV_TEMPLATE + rows.map(row => HEADER_FIELDS.map(field => cell(row[field.key])).join(',')).join('\r\n') + '\r\n');
+  return Buffer.from(LEGACY_CSV_TEMPLATE + rows.map(row => HEADER_FIELDS.map(field => cell(row[field.key])).join(',')).join('\r\n') + '\r\n');
 }
 
 async function financeExportDownload(page,button,extension){
