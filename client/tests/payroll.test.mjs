@@ -170,18 +170,50 @@ test('the legal formula handles incomes above the tabulated ten million won limi
   }
 });
 
-test('bonus increases monthly gross, taxable income, four major insurances, and income tax appropriately', () => {
-  const withoutBonus = calculateNetPay({ annualSalary: 30_000_000, nonTaxable: 200_000 }, null, { year: 2026, month: 10 });
-  const withBonus = calculateNetPay({ annualSalary: 30_000_000, nonTaxable: 200_000, bonus: 1_000_000 }, null, { year: 2026, month: 10 });
+test('bonus keeps pension, health, and long-term care fixed on regular taxable pay while raising employment insurance and income tax', () => {
+  const withoutBonus = calculateNetPay({ annualSalary: 30_000_000, nonTaxable: 200_000 }, null, { year: 2026, month: 11 });
+  const withBonus = calculateNetPay({ annualSalary: 30_000_000, nonTaxable: 200_000, bonus: 1_000_000 }, null, { year: 2026, month: 11 });
   assert.ok(withoutBonus && withBonus);
   assert.equal(withoutBonus.monthlyGross, 2_500_000);
   assert.equal(withBonus.monthlyGross, 3_500_000);
   assert.equal(withBonus.bonus, 1_000_000);
   assert.equal(withBonus.nonTaxable, 200_000);
   assert.equal(withBonus.basePay, 3_300_000);
+  // 국민연금·건강보험·장기요양은 상여금·비과세 제외 기본급(2,300,000원) 기준으로 고정
+  assert.equal(withBonus.metadata.pensionBase, 2_300_000);
+  assert.equal(withBonus.pension, withoutBonus.pension);
+  assert.equal(withBonus.health, withoutBonus.health);
+  assert.equal(withBonus.longTerm, withoutBonus.longTerm);
+  // 고용보험·소득세·지방소득세는 상여금 합산 과세급여(3,300,000원) 기준으로 증가
+  assert.equal(withoutBonus.employment, 20_700);
+  assert.equal(withBonus.employment, 29_700);
+  assert.equal(withBonus.totalInsurance - withoutBonus.totalInsurance, 9_000);
   assert.ok(withBonus.incomeTax > withoutBonus.incomeTax);
-  assert.ok(withBonus.totalInsurance > withoutBonus.totalInsurance);
+  assert.ok(withBonus.localTax > withoutBonus.localTax);
   assert.equal(withBonus.monthlyGross - withBonus.totalDeductions, withBonus.netPay);
+
+  // 고용보험 제외 대상자(대표자 등)에게 상여금 지급 시 4대보험 합계 변동 없음
+  const execWithout = calculateNetPay({ annualSalary: 48_000_000, nonTaxable: 200_000, employmentInsuranceIncluded: false }, null, { year: 2026, month: 11 });
+  const execWith = calculateNetPay({ annualSalary: 48_000_000, nonTaxable: 200_000, bonus: 5_000_000, employmentInsuranceIncluded: false }, null, { year: 2026, month: 11 });
+  assert.ok(execWithout && execWith);
+  assert.equal(execWith.metadata.pensionBase, 3_800_000);
+  assert.equal(execWith.pension, execWithout.pension);
+  assert.equal(execWith.health, execWithout.health);
+  assert.equal(execWith.longTerm, execWithout.longTerm);
+  assert.equal(execWith.employment, 0);
+  assert.equal(execWith.totalInsurance, execWithout.totalInsurance);
+  assert.ok(execWith.incomeTax > execWithout.incomeTax);
+
+  // 기본급 0원 + 상여금 단독 지급 정규직: 연금·건보·장기요양 0원, 고용보험·소득세만 부과
+  const bonusOnly = calculateNetPay({ annualSalary: 0, nonTaxable: 200_000, bonus: 1_000_000 }, null, { year: 2026, month: 11 });
+  assert.ok(bonusOnly);
+  assert.equal(bonusOnly.nonTaxable, 0);
+  assert.equal(bonusOnly.metadata.pensionBase, 0);
+  assert.equal(bonusOnly.pension, 0);
+  assert.equal(bonusOnly.health, 0);
+  assert.equal(bonusOnly.longTerm, 0);
+  assert.equal(bonusOnly.employment, 9_000);
+  assert.equal(bonusOnly.monthlyGross - bonusOnly.totalDeductions, bonusOnly.netPay);
 });
 
 test('irregular worker with 3.3% business withholding exempts 4 major insurances and deducts 3% income + 0.3% local tax', () => {

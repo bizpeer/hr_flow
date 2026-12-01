@@ -23,6 +23,9 @@ test('individual insurance exclusions remain visible with the selected rates', (
   assert.match(excluded, /국민연금 0원/);
   assert.match(excluded, /고용보험 제외 \(0원\)/);
   assert.match(excluded, /건강보험료 × 13\.90%/);
+  assert.doesNotMatch(excluded, /상여금은 고용보험·소득세에만 합산/);
+  const withBonus = note(2026, 11, { bonus: 1_000_000 });
+  assert.match(withBonus, /상여금은 고용보험·소득세에만 합산하며, 국민연금·건강·장기요양은 기본급\(비과세 제외\) 기준으로 고정 산출합니다\./);
 });
 
 test('a reopened payroll workspace defaults to the new Korean insurance month at midnight', t => {

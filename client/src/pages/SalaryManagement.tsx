@@ -328,7 +328,7 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
           <Input inputMode="numeric" aria-label={`${employee.name} 상여금`} disabled={busy} value={settings.bonus.toLocaleString('ko-KR')} onChange={event => updateField(employee, 'bonus', Number(event.target.value.replace(/[^0-9]/g, '')))} />
         </label>
         <div className="pyre-salary-hint pyre-bonus-hint">
-          <span>상여금 세액 합산 반영</span>
+          <span>{isIrregular ? '상여금 원천징수 합산 반영' : '고용보험·세액 합산 (연금·건보 제외)'}</span>
           <span>
             <Button disabled={busy} onClick={() => updateField(employee, 'bonus', settings.bonus + 500_000)}>+50만</Button>
             <Button disabled={busy} onClick={() => updateField(employee, 'bonus', settings.bonus + 1_000_000)}>+100만</Button>

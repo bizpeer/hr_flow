@@ -116,9 +116,9 @@ export function getPayrollInsurancePolicy(period) {
     ? Math.round(careMillionths * 10_000 / HEALTH_MILLIONTHS)
     : careMillionths;
   const longTermDenominator = roundsLongTermRatio ? 10_000 : HEALTH_MILLIONTHS;
-  let calculationVersion = '2026-03-separate-age60-v2';
-  if (from2027) calculationVersion = '2027-01-insurance-v3';
-  else if (year === 2026) calculationVersion = roundsLongTermRatio ? '2026-11-ltc-rounded-v3' : '2026-01-ltc-full-ratio-v3';
+  let calculationVersion = '2026-03-separate-age60-v4';
+  if (from2027) calculationVersion = '2027-01-insurance-v4';
+  else if (year === 2026) calculationVersion = roundsLongTermRatio ? '2026-11-ltc-rounded-v4' : '2026-01-ltc-full-ratio-v4';
   return {
     pensionRate: from2027 ? .05 : .0475,
     pensionMin: revisedBounds ? 410_000 : 400_000,
@@ -291,16 +291,22 @@ export function createPayrollCalculator(officialData) {
     }
 
     const nonTaxable = Math.min(baseMonthly, Math.max(0, Number.isFinite(employee.nonTaxable) ? Math.floor(employee.nonTaxable) : 200000));
+    // National pension, health, and long-term care follow fixed monthly standard bases
+    // (regular taxable pay excluding bonus and non-taxable pay). Employment insurance
+    // and withholding taxes apply to actual monthly taxable pay including bonus.
+    const regularTaxable = Math.max(0, baseMonthly - nonTaxable);
     const taxableIncome = Math.max(0, monthlyGross - nonTaxable);
-    const pensionBase = Math.min(insurance.pensionMax, Math.max(insurance.pensionMin, Math.floor(taxableIncome / 1000) * 1000));
+    const pensionBase = regularTaxable > 0
+      ? Math.min(insurance.pensionMax, Math.max(insurance.pensionMin, Math.floor(regularTaxable / 1000) * 1000))
+      : 0;
     const ageStatus = pensionAgeStatus(employee, selected);
     const pensionRate = ageStatus === 'AGE_EXEMPT' ? 0 : insurance.pensionRate;
-    const pension = taxableIncome > 0 ? tenWon(pensionBase * pensionRate) : 0;
+    const pension = regularTaxable > 0 ? tenWon(pensionBase * pensionRate) : 0;
     const employmentInsuranceIncluded = employee.employmentInsuranceIncluded !== false;
     const employmentRate = employmentInsuranceIncluded ? .009 : 0;
-    const health = premiumInTenWon(taxableIncome, HEALTH_MILLIONTHS, 2_000_000);
+    const health = premiumInTenWon(regularTaxable, HEALTH_MILLIONTHS, 2_000_000);
     const longTerm = premiumInTenWon(health, insurance.longTermNumerator, insurance.longTermDenominator);
-    const employment = employmentInsuranceIncluded ? tenWon(taxableIncome * .009) : 0;
+    const employment = employmentInsuranceIncluded ? premiumInTenWon(taxableIncome, 9, 1_000) : 0;
     const totalInsurance = pension + health + longTerm + employment;
     const { incomeTax, tableSource } = calculateIncomeTax(taxableIncome, dependents, children, table);
     const localTax = tenWon(incomeTax * .1), totalDeductions = totalInsurance + incomeTax + localTax;
