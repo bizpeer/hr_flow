@@ -156,17 +156,112 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
     try { await bucket.file(source.storagePath, { generation: source.generation }).delete({ ifGenerationMatch: source.generation, ignoreNotFound: true }); }
     catch { console.error('[PayrollSourceCleanup] deferred'); }
   }
-  function mapImported(parsedRows, profiles, user, year, month) {
+  function normField(value) {
+    return typeof value === 'string' ? value.trim().normalize('NFC') : '';
+  }
+  function normDateField(value) {
+    const raw = normField(value);
+    return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : '';
+  }
+  function mapImported(parsedRows, profiles, divisionDocs, teamDocs, existingRecord, user, year, month) {
     const emails = new Map();
+    const divisionNames = new Map();
+    for (const doc of divisionDocs?.docs || []) {
+      const value = doc.data();
+      if (value.companyId === user.companyId) divisionNames.set(doc.id, normField(value.name));
+    }
+    const teamNames = new Map();
+    for (const doc of teamDocs?.docs || []) {
+      const value = doc.data();
+      if (value.companyId === user.companyId) teamNames.set(doc.id, normField(value.name));
+    }
+    const candidates = [];
+    const seenCandidates = new Set();
     for (const doc of profiles.docs) {
       const profile = doc.data();
-      if (profile.companyId !== user.companyId || !['ADMIN', 'SUB_ADMIN', 'MEMBER'].includes(profile.role) || typeof profile.email !== 'string') continue;
-      const key = profile.email.trim().toLowerCase();
-      if (emails.has(key)) emails.set(key, null); else emails.set(key, doc.id);
+      if (profile.companyId !== user.companyId || !['ADMIN', 'SUB_ADMIN', 'MEMBER'].includes(profile.role)) continue;
+      if (typeof profile.email === 'string') {
+        const key = profile.email.trim().toLowerCase();
+        if (emails.has(key)) emails.set(key, null); else emails.set(key, doc.id);
+      }
+      seenCandidates.add(doc.id);
+      candidates.push({
+        userId: doc.id,
+        name: normField(profile.name),
+        employeeNumber: normField(profile.employeeNumber),
+        joinDate: normDateField(profile.joinDate),
+        resignDate: normDateField(profile.resignDate),
+        position: normField(profile.position),
+        divisionName: divisionNames.get(profile.divisionId) || '',
+        teamName: teamNames.get(profile.teamId) || '',
+      });
     }
+    for (const priorRow of existingRecord?.rows || []) {
+      if (priorRow.companyId !== user.companyId || seenCandidates.has(priorRow.userId)) continue;
+      seenCandidates.add(priorRow.userId);
+      candidates.push({
+        userId: priorRow.userId,
+        name: normField(priorRow.name),
+        employeeNumber: normField(priorRow.employeeNumber),
+        joinDate: normDateField(priorRow.joinDate),
+        resignDate: normDateField(priorRow.resignDate),
+        position: normField(priorRow.position),
+        divisionName: normField(priorRow.divisionName),
+        teamName: normField(priorRow.teamName),
+      });
+    }
+    const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
     return rowsChecked(parsedRows.map(row => {
-      const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-      if (row.joinDate && row.joinDate > monthEnd || row.joinDate && row.resignDate && row.resignDate < row.joinDate) fail('invalid-argument', '원본의 입·퇴사일과 급여 귀속 월을 확인해 주세요.');
+      if (row.joinDate && row.joinDate > monthEnd || row.joinDate && row.resignDate && row.resignDate < row.joinDate) {
+        fail('invalid-argument', '원본의 입·퇴사일과 급여 귀속 월을 확인해 주세요.');
+      }
+      if (row.matchByProfile) {
+        const rowName = normField(row.name);
+        const rowDivision = normField(row.divisionName);
+        const rowTeam = normField(row.teamName);
+        const rowJoin = normDateField(row.joinDate);
+        const rowEmpNo = normField(row.employeeNumber);
+        let matches = candidates.filter(candidate => candidate.name === rowName);
+        if (!matches.length) {
+          fail('invalid-argument', `소속 회사에서 "${rowName}" 직원을 찾을 수 없습니다. 성명을 확인해 주세요.`);
+        }
+        if (matches.length > 1 && rowEmpNo) {
+          const byEmpNo = matches.filter(candidate => candidate.employeeNumber === rowEmpNo);
+          if (byEmpNo.length) matches = byEmpNo;
+        }
+        if (matches.length > 1 && (rowDivision || rowTeam || rowJoin)) {
+          const exactAll = matches.filter(candidate => candidate.divisionName === rowDivision && candidate.teamName === rowTeam && candidate.joinDate === rowJoin);
+          if (exactAll.length === 1) {
+            matches = exactAll;
+          } else {
+            if (rowDivision || rowTeam) {
+              const byOrg = matches.filter(candidate => (!rowDivision || candidate.divisionName === rowDivision) && (!rowTeam || candidate.teamName === rowTeam));
+              if (byOrg.length) matches = byOrg;
+            }
+            if (matches.length > 1 && rowJoin) {
+              const byJoin = matches.filter(candidate => candidate.joinDate === rowJoin);
+              if (byJoin.length) matches = byJoin;
+            }
+          }
+        }
+        if (matches.length !== 1) {
+          fail('invalid-argument', `동명이인 "${rowName}"을(를) 본부·팀·입사일로 구분할 수 없습니다. 본부·팀·입사일을 정확히 입력해 주세요.`);
+        }
+        const matched = matches[0];
+        return {
+          userId: matched.userId,
+          companyId: user.companyId,
+          name: row.name,
+          employeeNumber: row.employeeNumber || matched.employeeNumber || '',
+          joinDate: row.joinDate || matched.joinDate || '',
+          resignDate: row.resignDate || matched.resignDate || '',
+          position: row.position || matched.position || '',
+          divisionName: row.divisionName || matched.divisionName || '',
+          teamName: row.teamName || matched.teamName || '',
+          amounts: editableAmounts(row.amounts),
+          calculation: { mode: 'IMPORTED', tableSource: 'imported-source' },
+        };
+      }
       const hasLogin = typeof row.employeeLoginId === 'string' && row.employeeLoginId.trim();
       const hasArchive = typeof row.archiveCode === 'string' && row.archiveCode.trim();
       if (Boolean(hasLogin) === Boolean(hasArchive)) fail('invalid-argument', '직원 로그인 ID 또는 과거 직원 관리코드 중 하나만 지정해 주세요.');
@@ -209,9 +304,13 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
         const state = await period(tx, caller, year, month);
         let rows;
         if (kind === 'IMPORT') {
-          const profiles = await tx.get(db.collection('UserProfile').where('companyId', '==', caller.companyId).limit(2001));
+          const [profiles, divisionDocs, teamDocs] = await Promise.all([
+            tx.get(db.collection('UserProfile').where('companyId', '==', caller.companyId).limit(2001)),
+            tx.get(db.collection('divisions').where('companyId', '==', caller.companyId)),
+            tx.get(db.collection('teams').where('companyId', '==', caller.companyId)),
+          ]);
           if (profiles.size > 2000) fail('resource-exhausted', '직원 조회 한도를 초과했습니다.');
-          rows = mapImported(parsed.rows, profiles, caller, year, month);
+          rows = mapImported(parsed.rows, profiles, divisionDocs, teamDocs, state.active, caller, year, month);
         } else {
           if (!state.active) fail('failed-precondition', '상세자료가 없는 집계 기록은 원본 파일을 가져와 보완해 주세요.');
           rows = rowsChecked(state.active.rows, caller.companyId);

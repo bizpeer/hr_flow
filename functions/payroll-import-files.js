@@ -39,21 +39,70 @@ function characters(value) {
     return String.fromCodePoint(point);
   });
 }
+const MAX_PRINTER_SETTINGS_BYTES = 64 * 1024;
+const INFO_SHEET_NAME = '급여대장 정보';
+const SAFE_DEFINED_NAMES = new Set(['_xlnm.print_titles', '_xlnm._filterdatabase']);
+const SAFE_RANGE_SEGMENT = /^(?:'[^'!\[\]()]{1,120}'|[^'!\[\]()\s]{1,120})!(?:\$?[A-Za-z]{1,3}\$?[1-9]\d{0,4}(?::\$?[A-Za-z]{1,3}\$?[1-9]\d{0,4})?|\$?[1-9]\d{0,4}:\$?[1-9]\d{0,4}|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3})$/;
+
+function decodeXmlEntities(value) {
+  return characters(String(value ?? ''))
+    .replaceAll('&apos;', "'")
+    .replaceAll('&quot;', '"')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&');
+}
+
+function validateDefinedNames(xml) {
+  if (!/<(?:[\w.-]+:)?definedNames?\b/i.test(xml)) return;
+  let stripped = xml;
+  const blocks = [...xml.matchAll(/<(?:[\w.-]+:)?definedNames\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?definedNames>/gi)];
+  if (!blocks.length) throw failure('수식·외부 연결·개체를 제거하고 값만 붙여넣은 XLSX를 사용해 주세요.');
+  for (const block of blocks) {
+    const inner = block[1];
+    const items = [...inner.matchAll(/<(?:[\w.-]+:)?definedName\b([^>]*)>([\s\S]*?)<\/(?:[\w.-]+:)?definedName>/gi)];
+    const remainder = inner.replace(/<(?:[\w.-]+:)?definedName\b[^>]*>[\s\S]*?<\/(?:[\w.-]+:)?definedName>/gi, '').trim();
+    if (remainder) throw failure('수식·외부 연결·개체를 제거하고 값만 붙여넣은 XLSX를 사용해 주세요.');
+    for (const item of items) {
+      const nameMatch = /\bname\s*=\s*["']([^"']+)["']/i.exec(item[1]);
+      const defName = nameMatch ? decodeXmlEntities(nameMatch[1]).trim().toLowerCase() : '';
+      if (!SAFE_DEFINED_NAMES.has(defName)) throw failure('수식·외부 연결·개체를 제거하고 값만 붙여넣은 XLSX를 사용해 주세요.');
+      const refText = decodeXmlEntities(item[2]).trim();
+      const segments = refText.split(',').map(part => part.trim()).filter(Boolean);
+      if (!segments.length || segments.some(part => !SAFE_RANGE_SEGMENT.test(part))) {
+        throw failure('수식·외부 연결·개체를 제거하고 값만 붙여넣은 XLSX를 사용해 주세요.');
+      }
+    }
+    stripped = stripped.replace(block[0], '');
+  }
+  if (/<(?:[\w.-]+:)?definedNames?\b/i.test(stripped)) throw failure('수식·외부 연결·개체를 제거하고 값만 붙여넣은 XLSX를 사용해 주세요.');
+}
+
+function extractSheetNames(workbookXml) {
+  const names = [];
+  for (const match of workbookXml.matchAll(/<(?:[\w.-]+:)?sheet\b([^>]*)\/?>/gi)) {
+    const nameMatch = /\bname\s*=\s*["']([^"']+)["']/i.exec(match[1]);
+    if (nameMatch) names.push(decodeXmlEntities(nameMatch[1]).trim());
+  }
+  return names;
+}
+
 function validateWorksheet(xml) {
+  const maxRows = MAX_IMPORT_ROWS + 2;
   const rowTags = xml.match(/<(?:[\w.-]+:)?row\b[^>]*>/g) || [];
   const cellTags = xml.match(/<(?:[\w.-]+:)?c\b[^>]*>/g) || [];
-  if (rowTags.length > MAX_IMPORT_ROWS + 1 || cellTags.length > (MAX_IMPORT_ROWS + 1) * 20) throw failure('원자료의 행·열 수가 표준 양식 한도를 초과했습니다.');
+  if (rowTags.length > maxRows || cellTags.length > maxRows * 20) throw failure('원자료의 행·열 수가 표준 양식 한도를 초과했습니다.');
   for (const tag of rowTags) {
     const row = /\br\s*=\s*["'](\d+)["']/.exec(tag);
-    if (row && (Number(row[1]) < 1 || Number(row[1]) > MAX_IMPORT_ROWS + 1)) throw failure('원자료의 행 번호가 표준 양식 한도를 초과했습니다.');
+    if (row && (Number(row[1]) < 1 || Number(row[1]) > maxRows)) throw failure('원자료의 행 번호가 표준 양식 한도를 초과했습니다.');
   }
   for (const tag of cellTags) {
     if (/\bt\s*=\s*["']e["']/i.test(tag)) throw failure('오류 셀을 포함하지 않은 값 전용 XLSX를 사용해 주세요.');
     const reference = /\br\s*=\s*["']([A-Za-z]+)(\d+)["']/.exec(tag);
-    if (!reference || !/^[A-T]$/i.test(reference[1]) || Number(reference[2]) < 1 || Number(reference[2]) > MAX_IMPORT_ROWS + 1) throw failure('원자료의 셀 위치가 표준 양식 범위를 벗어났습니다.');
+    if (!reference || !/^[A-T]$/i.test(reference[1]) || Number(reference[2]) < 1 || Number(reference[2]) > maxRows) throw failure('원자료의 셀 위치가 표준 양식 범위를 벗어났습니다.');
   }
   for (const dimension of xml.matchAll(/<(?:[\w.-]+:)?dimension\b[^>]*\bref\s*=\s*["']([^"']+)["']/g)) {
-    if (!/^[A-T](?:[1-9]\d{0,3})(?::[A-T](?:[1-9]\d{0,3}))?$/i.test(dimension[1]) || dimension[1].split(':').some(ref => Number(ref.match(/\d+$/)[0]) > MAX_IMPORT_ROWS + 1)) throw failure('원자료의 시트 범위가 표준 양식 한도를 초과했습니다.');
+    if (!/^[A-T](?:[1-9]\d{0,3})(?::[A-T](?:[1-9]\d{0,3}))?$/i.test(dimension[1]) || dimension[1].split(':').some(ref => Number(ref.match(/\d+$/)[0]) > maxRows)) throw failure('원자료의 시트 범위가 표준 양식 한도를 초과했습니다.');
   }
 }
 
@@ -62,6 +111,7 @@ function validateWorksheet(xml) {
 async function validateXlsx(buffer) {
   return new Promise((resolve, reject) => {
     let zip, stream, settled = false, entries = 0, declared = 0, inflated = 0, tags = 0, worksheets = 0;
+    let sheetNames = [];
     const names = new Set();
     const stop = error => {
       if (settled) return;
@@ -76,7 +126,9 @@ async function validateXlsx(buffer) {
       zip.on('error', stop);
       zip.on('end', () => {
         if (settled) return;
-        if (worksheets !== 1 || !names.has('[content_types].xml') || !names.has('xl/workbook.xml')) { stop(failure('원자료 XLSX는 급여 자료 시트 한 개로 구성해 주세요.')); return; }
+        const validSheets = (worksheets === 1 && sheetNames.length === 1) ||
+          (worksheets === 2 && sheetNames.length === 2 && sheetNames[1] === INFO_SHEET_NAME);
+        if (!validSheets || !names.has('[content_types].xml') || !names.has('xl/workbook.xml')) { stop(failure('원자료 XLSX는 급여 자료 시트 한 개로 구성해 주세요.')); return; }
         settled = true; resolve();
       });
       zip.on('entry', entry => {
@@ -91,6 +143,10 @@ async function validateXlsx(buffer) {
           if (/(?:^|\/)(?:embeddings|externallinks|activex|ctrlprops|drawings|media|querytables|pivotcache|pivottables|customxml|macrosheets|dialogsheets)(?:\/|$)|(?:vbaproject|connections|calcchain)\./i.test(name)) throw failure('매크로·외부 연결·개체·수식이 없는 값 전용 XLSX를 사용해 주세요.');
           if (name.endsWith('/')) {
             if (entry.uncompressedSize !== 0 || entry.compressedSize !== 0) throw failure('원자료 XLSX 폴더 항목에 파일 내용을 포함할 수 없습니다.');
+            if (!settled) zip.readEntry(); return;
+          }
+          if (/^xl\/printersettings\/printersettings\d+\.bin$/.test(name)) {
+            if (entry.uncompressedSize > MAX_PRINTER_SETTINGS_BYTES) throw failure('원자료 XLSX의 인쇄 설정 크기가 허용 범위를 초과했습니다.');
             if (!settled) zip.readEntry(); return;
           }
           if (!/\.(?:xml|rels)$/.test(name)) throw failure('개체나 실행 내용을 포함하지 않은 값 전용 XLSX를 사용해 주세요.');
@@ -113,14 +169,16 @@ async function validateXlsx(buffer) {
           if (/\u0000|<!\s*(?:DOCTYPE|ENTITY)\b/i.test(xml) || /<\?xml[^>]*encoding\s*=\s*["'](?!utf-?8["'])[^"']+["']/i.test(xml)) throw failure('원자료 XLSX XML은 외부 선언이 없는 UTF-8 형식이어야 합니다.');
           tags += (xml.match(/</g) || []).length;
           if (tags > MAX_XML_TAGS) throw failure('원자료 XLSX의 XML 항목 수가 허용 범위를 초과했습니다.');
-          if (/<(?:[\w.-]+:)?(?:f|formula|formula1|formula2|calculatedColumnFormula|totalsRowFormula|definedNames?|externalLink|externalReferences|oleObject|controls?)\b/i.test(xml)) throw failure('수식·외부 연결·개체를 제거하고 값만 붙여넣은 XLSX를 사용해 주세요.');
+          if (/<(?:[\w.-]+:)?(?:f|formula|formula1|formula2|calculatedColumnFormula|totalsRowFormula|externalLink|externalReferences|oleObject|controls?)\b/i.test(xml)) throw failure('수식·외부 연결·개체를 제거하고 값만 붙여넣은 XLSX를 사용해 주세요.');
+          validateDefinedNames(xml);
           if (name === '[content_types].xml' && /macroenabled|macrosheet|vbaproject|oleobject|activex/i.test(characters(xml))) throw failure('매크로 또는 포함 개체가 있는 XLSX는 사용할 수 없습니다.');
+          if (name === 'xl/workbook.xml') sheetNames = extractSheetNames(xml);
           if (name.endsWith('.rels')) {
             const decoded = characters(xml);
             if (/\bTargetMode\s*=\s*["']\s*External\s*["']/i.test(decoded) || /\bTarget\s*=\s*["']\s*(?:[a-z][a-z0-9+.-]*:|\/\/|\\\\)/i.test(decoded)) throw failure('외부 파일·주소 연결이 있는 XLSX는 사용할 수 없습니다.');
           }
           if (/^xl\/worksheets\/[^/]+\.xml$/.test(name)) { worksheets += 1; validateWorksheet(xml); }
-          if (name === 'xl/sharedstrings.xml' && (xml.match(/<(?:[\w.-]+:)?si\b/g) || []).length > (MAX_IMPORT_ROWS + 1) * 20) throw failure('원자료 XLSX의 문자열 수가 허용 범위를 초과했습니다.');
+          if (name === 'xl/sharedstrings.xml' && (xml.match(/<(?:[\w.-]+:)?si\b/g) || []).length > (MAX_IMPORT_ROWS + 2) * 20) throw failure('원자료 XLSX의 문자열 수가 허용 범위를 초과했습니다.');
           if (!settled) zip.readEntry();
         };
         run().catch(stop);
@@ -137,7 +195,9 @@ async function parsePayrollSourceFile(source) {
     await validateXlsx(input.buffer);
     try {
       const workbook = await readExcelFile(input.buffer, { trim: false, parseNumber: value => value });
-      if (!Array.isArray(workbook) || workbook.length !== 1) throw failure('원자료 XLSX는 급여 자료 시트 한 개로 구성해 주세요.');
+      const validSingle = Array.isArray(workbook) && workbook.length === 1;
+      const validWithInfo = Array.isArray(workbook) && workbook.length === 2 && workbook[1]?.sheet === INFO_SHEET_NAME;
+      if (!validSingle && !validWithInfo) throw failure('원자료 XLSX는 급여 자료 시트 한 개로 구성해 주세요.');
       matrix = workbook[0].data;
     } catch (error) {
       if (error instanceof PayrollImportValidationError) throw error;
@@ -147,7 +207,7 @@ async function parsePayrollSourceFile(source) {
     let text;
     try { text = decodeUtf8(input.buffer); } catch { throw failure('CSV 파일은 UTF-8 형식으로 저장해 주세요.'); }
     if (/\u0000|[\u0001-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) throw failure('CSV 파일에 사용할 수 없는 제어 문자가 있습니다.');
-    const result = Papa.parse(text, { delimiter: ',', dynamicTyping: false, header: false, skipEmptyLines: 'greedy', fastMode: false, preview: MAX_IMPORT_ROWS + 2 });
+    const result = Papa.parse(text, { delimiter: ',', dynamicTyping: false, header: false, skipEmptyLines: 'greedy', fastMode: false, preview: MAX_IMPORT_ROWS + 3 });
     if (result.errors.length || result.meta.truncated) throw failure('CSV의 따옴표·행 수·표준 양식 구성을 확인해 주세요.');
     matrix = result.data;
   }

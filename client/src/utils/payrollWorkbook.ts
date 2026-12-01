@@ -1,7 +1,7 @@
-import { buildErpWorkbook } from './erpWorkbook';
-import type { Cell } from './erpWorkbook';
-import type { PayrollResult } from './payroll';
-import type { UserData } from '../store/authStore';
+import { buildErpWorkbook } from './erpWorkbook.ts';
+import type { Cell } from './erpWorkbook.ts';
+import type { PayrollResult } from './payroll.ts';
+import type { UserData } from '../store/authStore.ts';
 
 export interface PreviewPayrollExcelRow {
   employee: UserData;
@@ -28,20 +28,20 @@ export async function buildEstimatedPayrollWorkbook(params: {
   const { companyName, year, month, rows } = params;
   const header: Cell[] = [
     '성명', '본부', '팀', '입사일', '급여구분',
-    '기본급·과세수당', '상여금', '비과세액', '지급합계',
+    '과세수당', '상여금', '비과세액', '지급합계',
     '국민연금', '건강보험', '고용보험', '장기요양', '소득세', '지방소득세',
-    '공제합계', '예상 차인지급액',
+    '공제합계', '차인지급액',
   ];
   const sums = {
-    basePay: 0, bonus: 0, nonTaxable: 0, monthlyGross: 0,
+    taxableAllowance: 0, bonus: 0, nonTaxable: 0, monthlyGross: 0,
     pension: 0, health: 0, employment: 0, longTerm: 0,
     incomeTax: 0, localTax: 0, totalDeductions: 0, netPay: 0,
   };
   const bodyRows: Cell[][] = rows.map(({ employee, divisionName, teamName, result, employmentInsuranceIncluded }) => {
-    const basePay = result ? result.monthlyGross - result.nonTaxable : 0;
     const bonus = result?.bonus ?? 0;
     const nonTaxable = result?.nonTaxable ?? 0;
     const monthlyGross = result?.monthlyGross ?? 0;
+    const taxableAllowance = result ? Math.max(0, monthlyGross - bonus - nonTaxable) : 0;
     const pension = result?.pension ?? 0;
     const health = result?.health ?? 0;
     const employment = result?.employment ?? 0;
@@ -51,7 +51,7 @@ export async function buildEstimatedPayrollWorkbook(params: {
     const totalDeductions = result?.totalDeductions ?? 0;
     const netPay = result?.netPay ?? 0;
 
-    sums.basePay += basePay;
+    sums.taxableAllowance += taxableAllowance;
     sums.bonus += bonus;
     sums.nonTaxable += nonTaxable;
     sums.monthlyGross += monthlyGross;
@@ -70,7 +70,7 @@ export async function buildEstimatedPayrollWorkbook(params: {
       teamName,
       employee.joinDate ? employee.joinDate.slice(0, 10) : '',
       payrollTypeLabel(result, employmentInsuranceIncluded),
-      basePay, bonus, nonTaxable, monthlyGross,
+      taxableAllowance, bonus, nonTaxable, monthlyGross,
       pension, health, employment, longTerm, incomeTax, localTax,
       totalDeductions, netPay,
     ];
@@ -78,7 +78,7 @@ export async function buildEstimatedPayrollWorkbook(params: {
 
   const totalRow: Cell[] = [
     `합계 (${rows.length}명)`, '', '', '', '',
-    sums.basePay, sums.bonus, sums.nonTaxable, sums.monthlyGross,
+    sums.taxableAllowance, sums.bonus, sums.nonTaxable, sums.monthlyGross,
     sums.pension, sums.health, sums.employment, sums.longTerm, sums.incomeTax, sums.localTax,
     sums.totalDeductions, sums.netPay,
   ];

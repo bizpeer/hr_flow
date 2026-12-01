@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { deflateRawSync, crc32 } = require('node:zlib');
 const { parsePayrollSourceFile, MAX_SOURCE_BYTES, MAX_UNCOMPRESSED_BYTES, MAX_ZIP_ENTRIES } = require('../payroll-import-files');
-const { HEADER_FIELDS, CSV_TEMPLATE, EDITABLE_AMOUNT_KEYS, parsePayrollMoney, completePayrollAmounts,
+const { renderMonthlyPayrollExcel } = require('../payroll-xlsx');
+const { HEADER_FIELDS, LEDGER_HEADER_FIELDS, CSV_TEMPLATE, LEGACY_CSV_TEMPLATE, EDITABLE_AMOUNT_KEYS, parsePayrollMoney, completePayrollAmounts,
   parsePayrollMatrix, PayrollImportValidationError } = require('../payroll-import-schema.mjs');
 
 const headers = HEADER_FIELDS.map(field => field.header);
@@ -59,8 +60,14 @@ function workbookEntries(worksheet = sheet([headers, row()])) {
 const xlsx = entries => file(zip(entries ?? workbookEntries()), '원자료.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 
 test('standard CSV contract and shared arithmetic preserve explicit zeros, actual amounts and refunds', async () => {
+  const ledgerHeaders = LEDGER_HEADER_FIELDS.map(field => field.header);
+  assert.deepEqual(ledgerHeaders, [
+    '성명', '본부', '팀', '입사일', '급여구분', '과세수당', '상여금', '비과세액', '지급합계',
+    '국민연금', '건강보험', '고용보험', '장기요양', '소득세', '지방소득세', '공제합계', '차인지급액',
+  ]);
+  assert.equal(CSV_TEMPLATE, '\uFEFF' + ledgerHeaders.join(',') + '\r\n');
   assert.equal(HEADER_FIELDS.length, 20); assert.equal(new Set(headers).size, 20);
-  assert.equal(CSV_TEMPLATE, '\uFEFF' + headers.join(',') + '\r\n');
+  assert.equal(LEGACY_CSV_TEMPLATE, '\uFEFF' + headers.join(',') + '\r\n');
   assert(EDITABLE_AMOUNT_KEYS.includes('otherDeductions'));
   const bytes = Buffer.from(csv([headers, row()]));
   const parsed = await parsePayrollSourceFile(file(bytes, 'C:\\fakepath\\원자료.CSV', 'application/octet-stream'));
@@ -177,4 +184,65 @@ test('ZIP preflight bounds entries, declared and real inflated bytes, sheet coun
   await invalid(parsePayrollSourceFile(xlsx([...workbookEntries(), { name: 'extra/', value: '<a/>' }])));
   await invalid(parsePayrollSourceFile(xlsx(workbookEntries(sheet([headers, row()]).replace('r="A2"', 'r="A1000000"')))));
   await invalid(parsePayrollSourceFile(xlsx(workbookEntries(sheet([headers, row()]).replace('ref="A1:T2"', 'ref="A1:XFD1048576"')))));
+});
+
+test('17-column ledger CSV and exported Excel workbooks parse cleanly while rejecting tampered names and totals', async () => {
+  const ledgerHeaders = LEDGER_HEADER_FIELDS.map(field => field.header);
+  const ledgerWithSpace = [...ledgerHeaders.slice(0, 16), ' 차인지급액 '];
+  const rows = [
+    ['박종석', '이사회', '전략', '2026-11-12', '정규직 (근로소득)', '2300000', '1000000', '200000', '3500000', '109250', '82680', '29700', '10860', '109030', '10900', '352420', '3147580'],
+    ['박종석', '물류팀', '구매', '', '정규직 (근로소득)', '0', '', '', '0', '', '', '', '', '', '', '', ''],
+    ['성재원', '이사회', '전략', '2026-11-12', '비정규 (사업소득 3.3%)', '3300000', '0', '0', '', '0', '0', '0', '0', '99000', '9900', '', ''],
+    ['합계 (3명)', '', '', '', '', '5600000', '1000000', '200000', '6800000', '109250', '82680', '29700', '10860', '208030', '20800', '461320', '6338680'],
+  ];
+  const parsedCsv = await parsePayrollSourceFile(file(Buffer.from(csv([ledgerWithSpace, ...rows])), '2026년_11월_급여대장.csv', 'text/csv'));
+  assert.equal(parsedCsv.rows.length, 3);
+  assert.equal(parsedCsv.rows[0].matchByProfile, true);
+  assert.equal(parsedCsv.rows[0].amounts.monthlyGross, 3500000);
+  assert.equal(parsedCsv.rows[0].amounts.basePay, 3300000);
+  assert.equal(parsedCsv.rows[0].amounts.employment, 29700);
+  assert.equal(parsedCsv.rows[0].amounts.longTerm, 10860);
+  assert.equal(parsedCsv.rows[0].amounts.netPay, 3147580);
+  assert.equal(parsedCsv.rows[1].amounts.monthlyGross, 0);
+  assert.equal(parsedCsv.rows[2].amounts.monthlyGross, 3300000);
+  assert.equal(parsedCsv.rows[2].amounts.netPay, 3191100);
+
+  // Mismatched gross vs taxableAllowance + bonus + nonTaxable fails closed
+  invalidCall(() => parsePayrollMatrix([ledgerHeaders, ['김철수', '이사회', '전략', '', '정규직', '2300000', '500000', '200000', '2500000', '0', '0', '0', '0', '0', '0', '0', '2500000']]));
+  // Exact duplicate homonym tuple fails closed
+  invalidCall(() => parsePayrollMatrix([ledgerHeaders, rows[0], rows[0]]));
+
+  // Approved 2-sheet Excel exported by renderMonthlyPayrollExcel (includes _xlnm.Print_Titles + 급여대장 정보 + 합계) round-trips cleanly
+  const approvedBytes = await renderMonthlyPayrollExcel({
+    id: 'rec-1', schemaVersion: 2, scope: 'COMPANY', companyId: 'company-a', year: 2026, month: 11,
+    approvedAtIso: '2026-11-25T01:00:00.000Z', approvedByName: '관리자', revision: 1,
+    rows: [{
+      userId: 'u1', companyId: 'company-a', name: '김용권', employeeNumber: '', joinDate: '2026-11-24', resignDate: '', position: '',
+      divisionName: '이사회', teamName: '전략',
+      amounts: { monthlyGross: 2250000, basePay: 2050000, nonTaxable: 200000, pension: 97370, health: 73690, longTerm: 9680, employment: 18450, incomeTax: 21160, localTax: 2110, otherDeductions: 0, totalInsurance: 199190, totalDeductions: 222460, netPay: 2027540 },
+      calculation: { dependents: 1, children: 0, tableSource: 'official-2026' },
+    }],
+    sums: { monthlyGross: 2250000, basePay: 2050000, nonTaxable: 200000, pension: 97370, health: 73690, longTerm: 9680, employment: 18450, incomeTax: 21160, localTax: 2110, otherDeductions: 0, totalInsurance: 199190, totalDeductions: 222460, netPay: 2027540 },
+    taxTable: { source: 'official-2026', version: '2026-03', fileName: '' },
+  }, { companyName: '에스지앤플래닛', representative: '대표' });
+  const parsedApproved = await parsePayrollSourceFile(file(approvedBytes, '2026년_11월_급여대장.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+  assert.equal(parsedApproved.rows.length, 1);
+  assert.equal(parsedApproved.rows[0].name, '김용권');
+  assert.equal(parsedApproved.rows[0].amounts.netPay, 2027540);
+
+  // Benign Windows Excel printerSettings1.bin + Print_Titles are accepted, while external Print_Titles or unknown 2nd sheet are rejected
+  const benignExcel = workbookEntries(sheet([ledgerHeaders, rows[0]]));
+  benignExcel[2].value = benignExcel[2].value.replace('</workbook>', '<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">&apos;급여원자료&apos;!$1:$1</definedName></definedNames></workbook>');
+  benignExcel.push({ name: 'xl/printerSettings/printerSettings1.bin', value: Buffer.alloc(64, 0) });
+  const parsedBenign = await parsePayrollSourceFile(xlsx(benignExcel));
+  assert.equal(parsedBenign.rows.length, 1);
+
+  const evilPrintTitle = workbookEntries(sheet([ledgerHeaders, rows[0]]));
+  evilPrintTitle[2].value = evilPrintTitle[2].value.replace('</workbook>', '<definedNames><definedName name="_xlnm.Print_Titles">[evil.xlsx]Sheet1!$1:$1</definedName></definedNames></workbook>');
+  await invalid(parsePayrollSourceFile(xlsx(evilPrintTitle)));
+
+  const extraSheet = workbookEntries(sheet([ledgerHeaders, rows[0]]));
+  extraSheet[2].value = extraSheet[2].value.replace('</sheets>', '<sheet name="임의시트" sheetId="2" r:id="rId2"/></sheets>');
+  extraSheet.push({ name: 'xl/worksheets/sheet2.xml', value: sheet([ledgerHeaders, rows[0]]) });
+  await invalid(parsePayrollSourceFile(xlsx(extraSheet)));
 });
