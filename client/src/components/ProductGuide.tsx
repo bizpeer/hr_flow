@@ -1,8 +1,8 @@
 import type { MouseEvent } from 'react';
-import { ArrowUp, BookOpen, ExternalLink, ListChecks, ShieldCheck, Users } from 'lucide-react';
+import { ArrowUp, BookOpen, Download, ExternalLink, ListChecks, ShieldCheck, Users } from 'lucide-react';
 import {
   featureSummaries, guideImportantNotes, guidePermissions, guideQuickStart, guideRoles,
-  guideSections, guideSourceLinks, guideUpdatedAt, roleMappingNotes,
+  guideSections, guideSourceLinks, guideUpdatedAt, manualDownloads, roleMappingNotes,
 } from '../content/productGuide';
 
 function moveToSection(event: MouseEvent<HTMLAnchorElement>, id: string) {
@@ -18,7 +18,7 @@ const sectionStyle = 'scroll-mt-24 min-w-0 rounded-2xl border border-slate-200 b
 export function ProductOverview() {
   return <section aria-labelledby="product-overview-title" className="space-y-8 break-keep text-left">
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div><p className="text-xs font-bold tracking-wider text-indigo-600">현재 운영 기능</p><h2 id="product-overview-title" className="mt-2 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">HR 업무를 한곳에서 확인하세요</h2></div>
+      <div><p className="text-xs font-bold tracking-wider text-indigo-600">현재 운영 기능</p><h2 id="product-overview-title" className="mt-2 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">HR과 재고관리 ERP 업무를 한곳에서 확인하세요</h2></div>
       <p className="rounded-full bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700">안내 기준 · {guideUpdatedAt}</p>
     </div>
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -49,8 +49,23 @@ export function ProductManual() {
   ];
   return <section aria-labelledby="product-manual-title" className="space-y-6 break-keep text-left">
     <header className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-6">
-      <div><p className="flex items-center gap-2 text-xs font-bold tracking-wider text-indigo-600"><BookOpen className="h-4 w-4" />현재 운영 기준</p><h2 id="product-manual-title" className="mt-2 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">기능요약 설명서</h2><p className="mt-3 max-w-2xl text-sm leading-7 text-slate-600">처음 가입하는 순서부터 역할별 권한과 업무 처리 절차까지 확인하세요. 목차를 선택하면 해당 설명으로 이동합니다.</p></div>
-      <p className="text-xs font-semibold text-slate-500">업데이트 기준 · {guideUpdatedAt}</p>
+      <div><p className="flex items-center gap-2 text-xs font-bold tracking-wider text-indigo-600"><BookOpen className="h-4 w-4" />현재 운영 기준</p><h2 id="product-manual-title" className="mt-2 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">기능요약 설명서</h2><p className="mt-3 max-w-2xl text-sm leading-7 text-slate-600">처음 가입하는 순서부터 역할별 권한, 인사·급여·전자결재와 재고관리 ERP 업무 절차까지 확인하세요. 목차를 선택하면 해당 설명으로 이동합니다.</p></div>
+      <div className="flex flex-col items-start gap-2 sm:items-end">
+        <p className="text-xs font-semibold text-slate-500">업데이트 기준 · {guideUpdatedAt}</p>
+        <div className="flex flex-wrap gap-2">
+          {manualDownloads.map(manual => (
+            <a
+              key={manual.id}
+              href={manual.href}
+              download={manual.fileName}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+            >
+              <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{manual.id === 'erp' ? 'ERP 매뉴얼 PDF' : 'HR·급여 매뉴얼 PDF'}</span>
+            </a>
+          ))}
+        </div>
+      </div>
     </header>
     <div className="grid items-start gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
       <nav id="guide-contents" aria-label="기능 설명서 목차" tabIndex={-1} className="scroll-mt-24 rounded-2xl border border-slate-200 bg-slate-50 p-5 outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 lg:sticky lg:top-24">
