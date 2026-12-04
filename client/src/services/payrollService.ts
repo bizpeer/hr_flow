@@ -2,7 +2,7 @@ import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../firebase';
 import { useAuthStore } from '../store/authStore';
 import type {
-  PayrollDraft, PayrollDraftRowUpdate, PayrollDraftSummary, PayrollDraftVersion, PayrollExcelFile, PayrollListResult,
+  PayrollAmounts, PayrollMonth, PayrollSettings, PayrollDraft, PayrollDraftRowUpdate, PayrollDraftSummary, PayrollDraftVersion, PayrollExcelFile, PayrollListResult,
   PayrollPdfFile, PayrollRecordSummary, PayrollRevision, PayrollSourceFile, PayrollSourceInput, PayrollSourceSelector
 } from '../utils/payrollStatements';
 
@@ -46,8 +46,22 @@ async function draftRequest(action: string, data: Record<string, unknown>): Prom
   assertDraftCompany(result.draft, companyId);
   return result;
 }
+async function monthRequest(action: string, year: number, month: number, fields = {}) {
+  const companyId = assertPayrollSession();
+  const result = await request<PayrollMonth>(action, { year, month, ...fields });
+  if (result.companyId !== companyId || result.year !== year || result.month !== month ||
+      (result.approved && (result.approved.companyId !== companyId || result.approved.year !== year || result.approved.month !== month)) ||
+      !Array.isArray(result.inputs) || !Array.isArray(result.rows) || result.rows.some(row => row.companyId !== companyId)) {
+    throw new Error('급여의 회사와 귀속월을 확인할 수 없습니다.');
+  }
+  return result;
+}
+
 export const payrollService = {
-  preview: (year: number, month: number) => request<{ fingerprint: string; employeeCount: number; totalGross: number; totalNet: number; totalDeductions: number; zeroCount: number; taxTable: { source: string; fileName?: string } }>('preview', { year, month }),
+  month: (year: number, month: number) => monthRequest('monthWorkspace', year, month),
+  saveMonth: (year: number, month: number, userId: string, values: PayrollSettings, baseline: string) =>
+    monthRequest('saveMonthInput', year, month, { userId, values, baseline }),
+  preview: (year: number, month: number) => request<{ amounts: Array<{ userId: string; amounts: PayrollAmounts }>; fingerprint: string; employeeCount: number; totalGross: number; totalNet: number; totalDeductions: number; zeroCount: number; taxTable: { source: string; fileName?: string } }>('preview', { year, month }),
   async list(year: number): Promise<PayrollListResult> {
     const companyId = assertPayrollSession();
     const result = await request<PayrollListResult>('list', { year });

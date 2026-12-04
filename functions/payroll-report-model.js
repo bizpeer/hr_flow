@@ -1,3 +1,4 @@
+const { checkedSettings, settingsForAmounts } = require('./payroll-month');
 const PAYROLL_MONEY_FIELDS = Object.freeze([
   'monthlyGross', 'basePay', 'nonTaxable', 'pension', 'health', 'longTerm',
   'employment', 'incomeTax', 'localTax', 'otherDeductions', 'totalInsurance', 'totalDeductions', 'netPay',
@@ -68,6 +69,7 @@ function normalizePayrollIdentity(value, companyId) {
 /** Whitelist identities and values; never look up another company's employee. */
 function normalizePayrollRow(value, companyId) {
   const identity = normalizePayrollIdentity(value, companyId);
+  if (value.payInput) identity.payInput = settingsForAmounts(checkedSettings(value.payInput), value.amounts);
   const calculation = value.calculation;
   if (calculation && ['IMPORTED', 'ADJUSTED'].includes(calculation.mode)) {
     const source = calculation.mode === 'IMPORTED' ? 'imported-source' : 'manual-correction';

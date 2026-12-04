@@ -3,7 +3,8 @@ const { Timestamp } = require('firebase-admin/firestore');
 const { authorizeContext, fail } = require('./security-context');
 const { createPayrollCalculator } = require('./payroll-calculation.mjs');
 const officialTable = require('./data/withholdingTaxTable2026.json');
-const { createPayrollWorkflow } = require('./payroll-workflow');
+const { profileSettings, checkedSettings, monthEntry } = require('./payroll-month');
+const { readPayrollPeriod, createPayrollWorkflow } = require('./payroll-workflow');
 const { renderMonthlyPayrollExcel } = require('./payroll-xlsx');
 const {
   normalizePayrollIdentity, normalizePayrollRow, sumPayrollRows, validatePayrollRecord, buildAnnualPayrollReport,
@@ -127,12 +128,14 @@ function createPayrollService({ db, auth, bucket, now = () => new Date(), parseS
     }, companyId);
   }
   function limited(snapshot, maximum, message) { if (snapshot.size > maximum) fail('resource-exhausted', message); }
-  function validatedRows(profiles, divisions, teams, companyId, period, table, previousRows) {
+  function validatedRows(profiles, divisions, teams, companyId, period, table, previousRows, inputs) {
     const monthEnd = new Date(Date.UTC(period.year, period.month, 0)).toISOString().slice(0, 10);
     const rows = [];
     const previous = new Map(previousRows.map(row => [row.userId, row]));
     for (const doc of profiles.docs) {
-      const profile = doc.data();
+      const raw = doc.data();
+      const entry = inputs?.get(doc.id);
+      const profile = entry && entry.source !== 'profile' ? { ...raw, ...entry.values } : raw;
       if (profile.companyId !== companyId || !['ADMIN', 'SUB_ADMIN', 'MEMBER'].includes(profile.role)) continue;
       // An approved month's roster is evidence of participation even after retirement.
       const prior = previous.get(doc.id);
@@ -177,7 +180,7 @@ function createPayrollService({ db, auth, bucket, now = () => new Date(), parseS
       const counts = calculator.getDeductionCounts(profile);
       try {
         rows.push(normalizePayrollRow({
-          ...identity(profile, doc.id, companyId, divisions, teams), amounts,
+          ...identity(profile, doc.id, companyId, divisions, teams), amounts, payInput: profileSettings(profile),
           calculation: {
             dependents: counts.dependents, children: counts.children,
             tableSource: policy.metadata.tableSource, calculationVersion: policy.metadata.calculationVersion
@@ -211,9 +214,74 @@ function createPayrollService({ db, auth, bucket, now = () => new Date(), parseS
     address: safeText(user.company.address, 300), representative: safeText(user.company.representative, 100)
   });
 
-  async function calculateRows(transaction, companyId, period, previousRows = []) {
+  const monthRef = (companyId, period) => db.collection('payroll_month_inputs')
+    .doc(payrollRecordId(companyId, period.year, period.month));
+
+  async function readMonth(transaction, companyId, period) {
+    const { year, month } = period;
+    const currentId = payrollRecordId(companyId, year, month);
+    const state = await readPayrollPeriod(db, transaction, companyId, year, month, currentId);
+    if (state.active || state.latestLegacy) return { approved: state.active || state.latestLegacy };
+    const priorYear = month === 1 ? year - 1 : year, priorMonth = month === 1 ? 12 : month - 1;
+    const [previous, saved, profiles] = await Promise.all([
+      readPayrollPeriod(db, transaction, companyId, priorYear, priorMonth, payrollRecordId(companyId, priorYear, priorMonth)),
+      transaction.get(monthRef(companyId, period)), transaction.get(profilesQuery(companyId)),
+    ]);
+    limited(profiles, MAX_EMPLOYEES, '급여 대상 직원이 너무 많습니다.');
+    const data = saved.data();
+    if (data && (data.companyId !== companyId || data.year !== year || data.month !== month)) {
+      fail('failed-precondition', '저장된 급여의 회사와 귀속월을 확인해 주세요.');
+    }
+    const overrides = new Map((data?.entries || []).map(entry => [entry.userId, entry.values]));
+    const prior = new Map((previous.active?.rows || []).map(row => [row.userId, row]));
+    const inputs = new Map();
+    const end = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+    for (const doc of profiles.docs) {
+      const profile = doc.data();
+      if (profile.companyId !== companyId || !['ADMIN', 'SUB_ADMIN', 'MEMBER'].includes(profile.role) ||
+          profile.status === 'RESIGNED' || dateOnly(profile.joinDate) > end) continue;
+      inputs.set(doc.id, monthEntry(profile, prior.get(doc.id), overrides.get(doc.id)));
+    }
+    return { inputs, overrides, profiles, previous: previous.active ? { year: priorYear, month: priorMonth } : null };
+  }
+
+  async function monthWorkspace(request, user) {
+    const input = request.data, saving = input.action === 'saveMonthInput';
+    inputShape(input, ['action', 'year', 'month', ...(saving ? ['userId', 'values', 'baseline'] : [])]);
+    const period = { year: yearInput(input.year), month: monthInput(input.month) };
+    const result = await db.runTransaction(async transaction => {
+      const caller = await authorizeContext({ db, request, reader: transaction, now, roles: ['ADMIN'] });
+      const companyId = caller.companyId;
+      if (companyId !== user.companyId || caller.uid !== user.uid) fail('permission-denied', '소속 정보를 다시 확인해 주세요.');
+      const state = await readMonth(transaction, companyId, period);
+      if (state.approved) {
+        if (saving) fail('already-exists', '이미 확정된 월입니다. 정정 메뉴에서 변경해 주세요.');
+        return { companyId, ...period, approved: recordSummary(state.approved, companyId),
+          rows: state.approved.schemaVersion === 2 ? validatePayrollRecord(state.approved, companyId).rows : [], inputs: [], previous: null };
+      }
+      if (saving) {
+        const uid = identifier(input.userId), entry = state.inputs.get(uid);
+        if (!entry) fail('not-found', '이 달의 급여 대상자를 찾을 수 없습니다.');
+        if (entry.baseline !== input.baseline) fail('aborted', '급여 설정이 변경되었습니다. 다시 조회해 주세요.');
+        const values = checkedSettings(input.values);
+        state.overrides.set(uid, values);
+        const entries = Array.from(state.overrides, ([userId, values]) => ({ userId, values }));
+        if (Buffer.byteLength(JSON.stringify(entries)) > MAX_SNAPSHOT_BYTES) fail('resource-exhausted', '월별 입력 자료가 너무 큽니다.');
+        await verifySession(request);
+        transaction.set(monthRef(companyId, period), { companyId, ...period, entries });
+        transaction.update(db.collection('UserProfile').doc(uid), values);
+        state.inputs.set(uid, monthEntry(values, null, values));
+      }
+      return { companyId, ...period, approved: null, rows: [], previous: state.previous,
+        inputs: Array.from(state.inputs, ([userId, entry]) => ({ userId, ...entry })) };
+    });
+    await current(request, user);
+    return result;
+  }
+
+  async function calculateRows(transaction, companyId, period, previousRows = [], workspace) {
     const [profiles, divisionDocs, teamDocs, taxDoc] = await Promise.all([
-      transaction.get(profilesQuery(companyId)),
+      workspace?.profiles || transaction.get(profilesQuery(companyId)),
       transaction.get(db.collection('divisions').where('companyId', '==', companyId)),
       transaction.get(db.collection('teams').where('companyId', '==', companyId)),
       transaction.get(db.collection('system_config').doc('tax_table')),
@@ -221,7 +289,7 @@ function createPayrollService({ db, auth, bucket, now = () => new Date(), parseS
     limited(profiles, MAX_EMPLOYEES, '승인 대상 직원이 너무 많아 한 문서에 저장할 수 없습니다. 관리자에게 문의해 주세요.');
     const table = taxDoc.exists ? taxDoc.data() : null;
     const tableStatus = calculator.getTaxTableStatus(table);
-    const rows = validatedRows(profiles, scopedMap(divisionDocs, companyId), scopedMap(teamDocs, companyId), companyId, period, table, previousRows);
+    const rows = validatedRows(profiles, scopedMap(divisionDocs, companyId), scopedMap(teamDocs, companyId), companyId, period, table, previousRows, workspace?.inputs);
     const taxTable = {
       source: tableStatus.source, version: safeText(tableStatus.updateDate || tableStatus.effectiveFrom, 100),
       fileName: safeText(tableStatus.fileName, 240), highIncomeSource: safeText(tableStatus.highIncomeSource, 80),
@@ -235,11 +303,9 @@ function createPayrollService({ db, auth, bucket, now = () => new Date(), parseS
     if (caller.companyId !== user.companyId || caller.role !== user.role) fail('permission-denied', '계정 또는 소속 회사가 변경되었습니다.');
     const id = payrollRecordId(caller.companyId, period.year, period.month);
     const reference = db.collection('payroll_records').doc(id);
-    const [existing, calculated] = await Promise.all([
-      transaction.get(reference),
-      calculateRows(transaction, caller.companyId, period),
-    ]);
-    if (existing.exists) fail('already-exists', '해당 월의 급여대장이 이미 승인되었습니다. 승인된 PDF와 이력을 확인해 주세요.');
+    const workspace = await readMonth(transaction, caller.companyId, period);
+    if (workspace.approved) fail('already-exists', '해당 월의 급여대장이 이미 승인되었습니다. 승인된 PDF와 이력을 확인해 주세요.');
+    const calculated = await calculateRows(transaction, caller.companyId, period, [], workspace);
     const { rows, taxTable, taxDoc } = calculated;
     let sums;
     try { sums = sumPayrollRows(rows); }
@@ -262,6 +328,7 @@ function createPayrollService({ db, auth, bucket, now = () => new Date(), parseS
   return async request => {
     const user = await current(request);
     const input = request.data;
+    if (input?.action === 'monthWorkspace' || input?.action === 'saveMonthInput') return monthWorkspace(request, user);
     const handled = await workflow(request, user);
     if (handled !== null) return handled;
     if (input?.action === 'preview' || input?.action === 'approve') {
@@ -274,6 +341,7 @@ function createPayrollService({ db, auth, bucket, now = () => new Date(), parseS
         const prepared = await prepareApproval(transaction, request, user, period);
         const { id, reference, caller, rows, sums, taxTable } = prepared;
         if (input.action === 'preview') return {
+          amounts: rows.map(({ userId, amounts }) => ({ userId, amounts })),
           fingerprint: prepared.fingerprint, employeeCount: rows.length,
           totalGross: sums.monthlyGross, totalNet: sums.netPay, totalDeductions: sums.totalDeductions,
           zeroCount: rows.filter(row => row.amounts.monthlyGross === 0).length, taxTable
@@ -299,6 +367,7 @@ function createPayrollService({ db, auth, bucket, now = () => new Date(), parseS
         if (Buffer.byteLength(JSON.stringify(data)) > MAX_SNAPSHOT_BYTES) fail('resource-exhausted', '급여 상세자료가 한 문서의 저장 한도를 초과했습니다. 관리자에게 문의해 주세요.');
         await verifySession(request);
         transaction.create(reference, data);
+        transaction.delete(monthRef(caller.companyId, period));
         return { ...data, id };
       });
       await current(request, user);

@@ -230,8 +230,9 @@ test('server-approved payroll, PDF privacy, tenant separation and immutable fina
       assert.equal(employee(revised.rows).calculation.calculationVersion, versions[0]);
       assert.equal(employee((await oldRecord.get()).data().rows).amounts.longTerm, 8020);
       await f.call('admin', 'approveDraft', { id: draft.id, expectedDraftVersion: revised.draftVersion });
-      await f.call('admin', 'monthlyPdf', { id, revision: 1 });
-      assert.equal(employee(f.monthly[0].record.rows).amounts.longTerm, 8020);
+      await denied(f.call('admin', 'monthlyPdf', { id, revision: 1 }), 'not-found');
+      await f.call('admin', 'monthlyPdf', { id });
+      assert.equal(employee(f.monthly[0].record.rows).amounts.longTerm, 8030);
       await f.call('admin', 'annualPdf', { year: 2026, employeeId: 'member' });
       assert.deepEqual(f.annual[0].report.months.slice(9).map(item => item.row.amounts.longTerm), [8030, 8020, 8020]);
     });
@@ -421,6 +422,9 @@ test('server-approved payroll, PDF privacy, tenant separation and immutable fina
     });
     await t.test('legacy-only annual PDF uses current scoped identity but never fills historic amounts', async () => {
       const f = await fixture(); await legacy();
+      const month = await f.call('admin', 'monthWorkspace', { year: 2026, month: 9 });
+      assert.equal(month.approved.totalNet, 900000);
+      assert.deepEqual(month.rows, []);
       await f.call('admin', 'annualPdf', { year: 2026, employeeId: 'member' }); const report = f.annual[0].report;
       assert.equal(report.employee.name, '직원'); assert.equal(report.availableMonths, 0); assert.deepEqual(report.legacyMonths, [9]);
       assert(report.months.every(value => value.row === null)); assert.equal(report.employee.annualSalary, undefined);
@@ -497,7 +501,7 @@ test('server-approved payroll, PDF privacy, tenant separation and immutable fina
       for (const reason of ['x', '  ', '사유\u0000주입']) await denied(f.call('admin', 'importSource', { year: 2020, month: 1, reason, source: sourceFile([historic()]) }), 'invalid-argument');
       assert.equal((await db.collection('payroll_drafts').get()).size, 0);
     });
-    await t.test('draft mutations retain every saved version and only accept the same verified roster', async () => {
+    await t.test('draft mutations replace the working copy and only accept the same verified roster', async () => {
       const f = await fixture(); const { draft } = await f.importDraft();
       const rows = draft.rows.map(row => ({ userId: row.userId, amounts: { ...row.amounts, incomeTax: -40000, totalDeductions: 184000, netPay: 2316000 } }));
       const changed = await f.call('admin', 'updateDraft', { id: draft.id, expectedDraftVersion: 1, reason: '환급 정정\n재확인', rows });
@@ -505,10 +509,8 @@ test('server-approved payroll, PDF privacy, tenant separation and immutable fina
       await denied(f.call('admin', 'updateDraft', { id: draft.id, expectedDraftVersion: 1, reason: '오래된 저장', rows }), 'aborted');
       await denied(f.call('admin', 'updateDraft', { id: draft.id, expectedDraftVersion: 2, reason: '타사 주입', rows: [{ ...rows[0], userId: 'foreignMember' }] }), 'invalid-argument');
       const versions = await f.call('admin', 'listDraftVersions', { id: draft.id });
-      assert.deepEqual(versions.versions.map(value => value.draftVersion), [2, 1]); assert(versions.versions.every(value => value.companyId === 'a'));
-      const original = await f.call('admin', 'getDraftVersion', { id: draft.id, draftVersion: 1 });
-      assert.equal(original.draft.readonly, true); assert.equal(original.draft.rows[0].amounts.incomeTax, -30000);
-      assert.equal(original.draft.rows[0].calculation.mode, 'IMPORTED');
+      assert.deepEqual(versions.versions, []);
+      await denied(f.call('admin', 'getDraftVersion', { id: draft.id, draftVersion: 1 }), 'not-found');
       const cancelled = await f.call('admin', 'cancelDraft', { id: draft.id, expectedDraftVersion: 2, reason: '검토 취소 사유' });
       assert.equal(cancelled.draft.status, 'CANCELLED'); assert.equal(cancelled.draft.draftVersion, 3);
       await denied(f.call('admin', 'approveDraft', { id: draft.id, expectedDraftVersion: 3 }), 'aborted');
@@ -520,18 +522,18 @@ test('server-approved payroll, PDF privacy, tenant separation and immutable fina
       assert.equal(result.revision, 1); assert.equal(result.record.origin, 'IMPORT');
       const id = payrollRecordId('a', 2020, 1), root = (await db.doc('payroll_records/' + id).get()).data();
       const archive = (await db.doc(`payroll_records/${id}/revisions/r000001`).get()).data();
-      assert.deepEqual(archive.snapshot, root); assert.equal(archive.recordId, id); assert.equal(root.rows[0].amounts.incomeTax, -30000);
+      assert.equal(archive, undefined); assert.equal(root.rows[0].amounts.incomeTax, -30000);
       assert.equal(root.totalGross, root.sums.monthlyGross); assert.equal(root.divisionId, 'ALL');
       const again = await f.call('admin', 'approveDraft', { id: draft.id, expectedDraftVersion: 1 });
       assert.equal(again.idempotent, true); assert.equal(again.revision, 1);
-      assert.equal((await db.doc('payroll_records/' + id).collection('revisions').get()).size, 1);
+      assert.equal((await db.doc('payroll_records/' + id).collection('revisions').get()).size, 0);
       await f.call('admin', 'monthlyPdf', { id, revision: 1 }); await f.call('admin', 'annualPdf', { year: 2020, employeeId: 'member' });
       assert.equal(f.monthly[0].record.rows[0].amounts.incomeTax, -30000); assert.equal(f.annual[0].report.sums.incomeTax, -30000);
       const source = await f.call('admin', 'sourceDownload', { recordId: id, revision: 1 });
       assert.equal(createHash('sha256').update(Buffer.from(source.base64, 'base64')).digest('hex'), draft.source.sha256);
       assert.equal(source.filename, '과거급여.csv'); assert.equal(source.mimeType, 'text/csv');
     });
-    await t.test('correction retains exact original live approval, isolates pending work and uses only active amounts in annual reports', async () => {
+    await t.test('correction isolates pending work and publishes only the latest amounts to all reports', async () => {
       const f = await fixture(); const { record } = await f.approve(); const reference = db.doc('payroll_records/' + record.id);
       const original = (await reference.get()).data();
       const { draft } = await f.call('admin', 'startCorrection', { recordId: record.id, reason: '기존 급여 정정' });
@@ -542,14 +544,74 @@ test('server-approved payroll, PDF privacy, tenant separation and immutable fina
       const field = changed.draft.diff.changed[0].fields.find(value => value.field === 'incomeTax');
       assert.deepEqual(field, { field: 'incomeTax', before: 29160, after: -30000 });
       const result = await f.call('admin', 'approveDraft', { id: draft.id, expectedDraftVersion: 2 }); assert.equal(result.revision, 2);
-      const old = (await reference.collection('revisions').doc('r000001').get()).data(); assert.deepEqual(old.snapshot, original);
-      await f.call('admin', 'monthlyPdf', { id: record.id, revision: 1 }); await f.call('admin', 'monthlyPdf', { id: record.id, revision: 2 });
-      assert.equal(f.monthly[0].record.rows.find(row => row.userId === 'member').amounts.incomeTax, 29160);
-      assert.equal(f.monthly[1].record.rows.find(row => row.userId === 'member').amounts.incomeTax, -30000);
+      assert.equal((await reference.collection('revisions').get()).size, 0);
+      const receipt = db.doc('payroll_drafts/' + draft.id);
+      assert.equal((await receipt.get()).data().rows, undefined);
+      assert.equal((await receipt.collection('baseline').get()).size, 0);
+      assert.equal((await receipt.collection('versions').get()).size, 0);
+      await denied(f.call('admin', 'monthlyPdf', { id: record.id, revision: 1 }), 'not-found');
+      await f.call('admin', 'monthlyPdf', { id: record.id, revision: 2 });
+      assert.equal(f.monthly[0].record.rows.find(row => row.userId === 'member').amounts.incomeTax, -30000);
+      await db.doc('UserProfile/member').update({ status: 'RESIGNED', annualSalary: 0, name: '변경된 이름' });
+      const selected = await f.call('admin', 'monthWorkspace', { year: 2026, month: 10 });
+      assert.equal(selected.approved.revision, 2);
+      assert.equal(selected.approved.totalNet, result.record.totalNet);
+      assert.equal(selected.rows.find(row => row.userId === 'member').name, '직원');
+      assert.equal(selected.rows.find(row => row.userId === 'member').amounts.incomeTax, -30000);
       await f.call('admin', 'annualPdf', { year: 2026, employeeId: 'member' }); assert.equal(f.annual[0].report.sums.incomeTax, -30000);
       const versions = await f.call('admin', 'listRevisions', { id: record.id });
-      assert.deepEqual(versions.revisions.map(row => [row.revision, row.active]), [[2, true], [1, false]]);
+      assert.deepEqual(versions.revisions.map(row => [row.revision, row.active]), [[2, true]]);
       assert(versions.revisions.every(row => row.companyId === 'a' && row.pdfAvailable));
+    });
+    await t.test('January carries final December pay, recalculates insurance, and prefers saved monthly edits', async () => {
+      const f = await fixture();
+      const month = (year, month, uid = 'admin') => f.call(uid, 'monthWorkspace', { year, month });
+      const member = result => result.inputs.find(entry => entry.userId === 'member');
+      await db.doc('UserProfile/member').update({ bonus: 100000 });
+      const december = await f.approve(12);
+      await db.doc('UserProfile/member').update({ annualSalary: 12000000, bonus: 0 });
+      const jan = await month(2027, 1);
+      assert.deepEqual(jan.previous, { year: 2026, month: 12 });
+      assert.equal(member(jan).values.annualSalary, 30000000);
+      assert.equal(member(jan).values.bonus, 100000);
+      assert.equal(jan.inputs.find(entry => entry.userId === 'future').source, 'profile');
+      assert.ok(!jan.inputs.some(entry => entry.userId === 'retired'));
+      assert.equal((await month(2027, 1, 'foreignAdmin')).previous, null);
+      await denied(month(2027, 1, 'sub'), 'permission-denied');
+      const period = { year: 2027, month: 1 };
+      const preview = await f.call('admin', 'preview', period);
+      const amounts = preview.amounts.find(row => row.userId === 'member').amounts;
+      assert.equal(amounts.monthlyGross, 2600000);
+      assert.equal(amounts.pension, 115000);
+      const edit = { ...period, userId: 'member', baseline: member(jan).baseline, values: { ...member(jan).values, bonus: 0 } };
+      await denied(f.call('admin', 'saveMonthInput', { ...edit, userId: 'foreignMember' }), 'not-found');
+      await denied(f.call('admin', 'saveMonthInput', { ...edit, values: { ...edit.values, role: 'ADMIN' } }), 'invalid-argument');
+      await f.call('admin', 'saveMonthInput', edit);
+      await denied(f.call('admin', 'saveMonthInput', edit), 'aborted');
+      await denied(f.call('admin', 'approve', { ...period, expectedFingerprint: preview.fingerprint }), 'aborted');
+      assert.equal(member(await month(2027, 1)).source, 'saved');
+      assert.equal(member(await month(2027, 1)).values.bonus, 0);
+      assert.equal((await month(2026, 12)).approved.totalNet, december.record.totalNet);
+      const fresh = await f.call('admin', 'preview', period);
+      await f.call('admin', 'approve', { ...period, expectedFingerprint: fresh.fingerprint });
+      assert.equal((await month(2027, 1)).approved.totalNet, fresh.totalNet);
+      assert.equal((await db.collection('payroll_month_inputs').get()).size, 0);
+      await denied(f.call('admin', 'saveMonthInput', edit), 'already-exists');
+    });
+    await t.test('manual corrections seed next pay even for older rows without input settings', async () => {
+      const f = await fixture();
+      const { record } = await f.approve();
+      const ref = db.doc('payroll_records/' + record.id);
+      const original = (await ref.get()).data();
+      await ref.update({ rows: original.rows.map(({ payInput, ...row }) => row) });
+      const { draft } = await f.call('admin', 'startCorrection', { recordId: record.id, reason: '지급 금액 정정' });
+      const rows = draft.rows.map(({ userId, amounts }) => ({ userId, amounts: userId === 'member'
+        ? { ...amounts, monthlyGross: 2700000, basePay: 2500000, netPay: amounts.netPay + 200000 } : amounts }));
+      await f.call('admin', 'updateDraft', { id: draft.id, expectedDraftVersion: 1, reason: '지급 금액 정정', rows });
+      await f.call('admin', 'approveDraft', { id: draft.id, expectedDraftVersion: 2 });
+      const next = await f.call('admin', 'monthWorkspace', { year: 2026, month: 11 });
+      assert.equal(next.inputs.find(row => row.userId === 'member').values.annualSalary, 2700000 * 12);
+      assert.equal((await f.preview(11)).amounts.find(row => row.userId === 'member').amounts.monthlyGross, 2700000);
     });
     await t.test('competing drafts cannot overwrite a newer approval and stale state is explicit', async () => {
       const f = await fixture(); const a = await f.importDraft(), b = await f.importDraft();
@@ -557,8 +619,8 @@ test('server-approved payroll, PDF privacy, tenant separation and immutable fina
       assert.equal(results.filter(row => row.status === 'fulfilled').length, 1); assert.equal(results.find(row => row.status === 'rejected').reason.code, 'aborted');
       const loser = results[0].status === 'rejected' ? a.draft : b.draft;
       const stale = await f.call('admin', 'getDraft', { id: loser.id }); assert.equal(stale.draft.stale, true);
-      const id = payrollRecordId('a', 2020, 1); assert.equal((await db.doc(`payroll_records/${id}/revisions/r000001`).get()).exists, true);
-      assert.equal((await db.doc('payroll_records/' + id).collection('revisions').get()).size, 1);
+      const id = payrollRecordId('a', 2020, 1); assert.equal((await db.doc(`payroll_records/${id}/revisions/r000001`).get()).exists, false);
+      assert.equal((await db.doc('payroll_records/' + id).collection('revisions').get()).size, 0);
     });
     await t.test('legacy backups survive old-site deletion and replacement imports never resurrect removed employee amounts', async () => {
       const f = await fixture(); await legacy(9);
@@ -573,7 +635,7 @@ test('server-approved payroll, PDF privacy, tenant separation and immutable fina
       await f.call('admin', 'approveDraft', { id: replacement.draft.id, expectedDraftVersion: 1 });
       await f.call('admin', 'annualPdf', { year: 2026, employeeId: 'member' });
       assert.equal(f.annual[0].report.sums.monthlyGross, 0); assert.equal(f.annual[0].report.availableMonths, 0);
-      await f.call('admin', 'monthlyPdf', { id: record.id, revision: 1 }); assert.equal(f.monthly[0].record.rows[0].userId, 'member');
+      await denied(f.call('admin', 'monthlyPdf', { id: record.id, revision: 1 }), 'not-found');
     });
     await t.test('all draft, history and source APIs enforce organization ownership and active admin sessions', async () => {
       const f = await fixture(); const { draft } = await f.importDraft();
@@ -613,12 +675,11 @@ test('server-approved payroll, PDF privacy, tenant separation and immutable fina
       const committed = await db.collection('payroll_drafts').get();
       assert.equal(committed.size, 1); assert.equal(h.bucket.objects.size, 1, 'a committed draft must retain its referenced source despite a late authentication failure');
     });
-    await t.test('explicit old PDF remains stable while promotion changes the current approved projection', async () => {
+    await t.test('PDF downloads stop when the selected amounts are superseded during rendering', async () => {
       const f = await fixture(); const { record } = await f.approve();
       const { draft } = await f.call('admin', 'startCorrection', { recordId: record.id, reason: '동시 발급 정정' });
       f.faults.onMonthly = async () => { f.faults.onMonthly = null; await f.call('admin', 'approveDraft', { id: draft.id, expectedDraftVersion: 1 }); };
-      await f.call('admin', 'monthlyPdf', { id: record.id, revision: 1 });
-      assert.equal(f.monthly[0].record.revision, 1);
+      await denied(f.call('admin', 'monthlyPdf', { id: record.id, revision: 1 }), 'not-found');
       const next = await f.call('admin', 'startCorrection', { recordId: record.id, reason: '현행 발급 정정' });
       f.faults.onMonthly = async () => { f.faults.onMonthly = null; await f.call('admin', 'approveDraft', { id: next.draft.id, expectedDraftVersion: 1 }); };
       await denied(f.call('admin', 'monthlyPdf', { id: record.id }), 'aborted');

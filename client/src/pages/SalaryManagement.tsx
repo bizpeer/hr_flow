@@ -8,30 +8,18 @@ import { db } from '../firebase';
 import { useAuthStore } from '../store/authStore';
 import type { UserData } from '../store/authStore';
 import { getRoleDisplayName } from '../utils/roleDisplay';
-import { calculateNetPay, getDeductionCounts, getPayrollPeriod, insuranceDetailNote, MEAL_ALLOWANCE_DEFAULT } from '../utils/payroll';
+import { calculateNetPay, getPayrollPeriod, insuranceDetailNote } from '../utils/payroll';
 import type { PayrollResult, TaxTable } from '../utils/payroll';
 import { getTaxTableStatus } from '../utils/payrollTaxTable';
 import { assertPayrollSession, downloadPayrollBlob, downloadPayrollExcel, downloadPayrollPdf, payrollService, payrollSessionKey } from '../services/payrollService';
 import { buildEstimatedPayrollWorkbook } from '../utils/payrollWorkbook';
-import type { PayrollIdentity, PayrollRecordSummary } from '../utils/payrollStatements';
+import type { PayrollIdentity, PayrollMonth, PayrollRecordSummary, PayrollSettings, PayrollSnapshotRow } from '../utils/payrollStatements';
 import './SalaryManagement.css';
 import './PayrollReports.css';
 
 interface Division { id: string; name: string }
 interface Team extends Division { divisionId: string }
-type PayrollSettings = Required<Pick<UserData, 'annualSalary' | 'salaryType' | 'isSeveranceIncluded' | 'dependents' | 'childrenUnder20' | 'nonTaxable'>> & {
-  bonus: number;
-  withholdingTaxRate: '3.3' | '8.8';
-  employmentInsuranceIncluded: boolean;
-};
 interface Draft { values: PayrollSettings; baseline: string }
-const financialFields = ['annualSalary', 'salaryType', 'isSeveranceIncluded', 'dependents', 'childrenUnder20', 'nonTaxable', 'bonus', 'withholdingTaxRate', 'employmentInsuranceIncluded'] as const;
-const baselineOf = (value: Partial<UserData>) => JSON.stringify(financialFields.map(field => value[field] ?? null));
-const settingsOf = (employee: UserData): PayrollSettings => ({ annualSalary: employee.annualSalary ?? 0,
-  salaryType: employee.salaryType ?? 'ANNUAL', bonus: employee.bonus ?? 0, withholdingTaxRate: employee.withholdingTaxRate ?? '3.3',
-  employmentInsuranceIncluded: employee.employmentInsuranceIncluded !== false, isSeveranceIncluded: false,
-  dependents: getDeductionCounts(employee).dependents, childrenUnder20: getDeductionCounts(employee).children,
-  nonTaxable: employee.nonTaxable ?? MEAL_ALLOWANCE_DEFAULT });
 const won = (value: number) => `${value.toLocaleString('ko-KR')}원`;
 const monthIndex = (year: number, month: number) => year * 12 + month;
 const failureMessage = (failure: unknown) => failure instanceof Error ? failure.message : '처리하지 못했습니다. 다시 시도해 주세요.';
@@ -75,7 +63,9 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
   const [approving, setApproving] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
-  const [yearRecords, setYearRecords] = useState<PayrollRecordSummary[]>([]);
+  const [loadedMonth, setLoadedMonth] = useState<PayrollMonth | null>(null);
+  const [monthFailure, setMonthFailure] = useState('');
+  const [correcting, setCorrecting] = useState(false);
   const [annualEmployees, setAnnualEmployees] = useState<PayrollIdentity[]>([]);
   const [annualEmployeeId, setAnnualEmployeeId] = useState('');
   const [listLoading, setListLoading] = useState(true);
@@ -120,35 +110,65 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
     let active = true;
     void payrollService.list(selectedYear).then(result => {
       if (!active || !isCurrent()) return;
-      setYearRecords(result.records); setAnnualEmployees(result.employees); setListLoading(false);
+      setAnnualEmployees(result.employees); setListLoading(false);
     }).catch(failure => { if (active && isCurrent()) { setError(failureMessage(failure)); setListLoading(false); } });
     return () => { active = false; };
   }, [selectedYear, isCurrent, approvedHistoryRefresh]);
 
+  useEffect(() => {
+    let active = true;
+    void payrollService.month(selectedYear, selectedMonth).then(result => {
+      if (active && isCurrent()) setLoadedMonth(result);
+    }).catch(failure => {
+      if (active && isCurrent()) setMonthFailure(failureMessage(failure));
+    });
+    return () => { active = false; };
+  }, [selectedYear, selectedMonth, approvedHistoryRefresh, isCurrent]);
+
+  function changePeriod(year: number, month: number, confirmed = false) {
+    if (!confirmed && Object.keys(drafts).length && !window.confirm('저장하지 않은 입력을 닫고 선택한 급여 월로 이동할까요?')) return;
+    if (year !== selectedYear || confirmed) {
+      setListLoading(true); setAnnualEmployees([]); setAnnualEmployeeId('');
+    }
+    setSelectedDivision('ALL'); setSelectedTeam('ALL'); setDrafts({}); setDetailsId(null); setError(''); setMessage(''); setMonthFailure(''); setLoadedMonth(null);
+    setSelectedYear(year); setSelectedMonth(month);
+    setApprovedHistoryRefresh(value => value + 1);
+  }
+
+  const workspace = loadedMonth?.year === selectedYear && loadedMonth.month === selectedMonth ? loadedMonth : null;
+  const approved = workspace?.approved;
+  const inputs = new Map(workspace?.inputs.map(entry => [entry.userId, entry]));
+  const settingsOf = (employee: UserData) => inputs.get(employee.uid)!.values;
+  const divisionNames = [...new Set(workspace?.rows.map(row => row.divisionName).filter(Boolean))];
+  const teamNames = [...new Set(workspace?.rows.filter(row => selectedDivision === 'ALL' || row.divisionName === selectedDivision)
+    .map(row => row.teamName).filter(Boolean))];
+  const finalRows = (workspace?.rows || []).filter(row => (selectedDivision === 'ALL' || row.divisionName === selectedDivision) &&
+    (selectedTeam === 'ALL' || row.teamName === selectedTeam) && row.name.toLocaleLowerCase().includes(searchTerm.toLocaleLowerCase()));
+  const finalDetail = finalRows.find(row => row.userId === detailsId);
   const period = { year: selectedYear, month: selectedMonth };
   const taxStatus = getTaxTableStatus(taxTable);
   const policy = calculateNetPay({ annualSalary: 12, nonTaxable: 0 }, taxTable, period)?.metadata;
   const policySupported = policy?.policyPeriodSupported === true;
   const monthEnd = new Date(Date.UTC(selectedYear, selectedMonth, 0)).toISOString().slice(0, 10);
-  const activeEmployees = employees.filter(employee => employee.status !== 'RESIGNED' && (!employee.joinDate || employee.joinDate <= monthEnd));
+  const activeEmployees = employees.filter(employee => inputs.has(employee.uid) && employee.status !== 'RESIGNED' && (!employee.joinDate || employee.joinDate <= monthEnd));
   const filteredEmployees = activeEmployees.filter(employee => (selectedDivision === 'ALL' || employee.divisionId === selectedDivision) &&
     (selectedTeam === 'ALL' || employee.teamId === selectedTeam) && (employee.name || '').toLocaleLowerCase().includes(searchTerm.toLocaleLowerCase()));
-  const edited = activeEmployees.filter(employee => drafts[employee.uid] || employee.isSeveranceIncluded === true);
-  const legacyCount = activeEmployees.filter(employee => employee.isSeveranceIncluded === true).length;
+  const edited = activeEmployees.filter(employee => drafts[employee.uid] || settingsOf(employee).isSeveranceIncluded === true);
+  const legacyCount = activeEmployees.filter(employee => settingsOf(employee).isSeveranceIncluded === true).length;
   const calculate = (employee: UserData) => calculateNetPay({ ...employee, ...(drafts[employee.uid]?.values ?? settingsOf(employee)) }, taxTable, period);
-  const totals = filteredEmployees.reduce((sum, employee) => {
-    const result = calculate(employee);
+  const totals = approved?.legacy ? {
+    gross: approved.totalGross, net: approved.totalNet, deductions: approved.totalDeductions ?? approved.totalGross - approved.totalNet,
+  } : (approved ? finalRows.map(row => row.amounts) : filteredEmployees.map(calculate)).reduce<{ gross: number; net: number; deductions: number }>((sum, result) => {
     return { gross: sum.gross + (result?.monthlyGross ?? 0), net: sum.net + (result?.netPay ?? 0), deductions: sum.deductions + (result?.totalDeductions ?? 0) };
   }, { gross: 0, net: 0, deductions: 0 });
-  const approved = yearRecords.find(record => record.year === selectedYear && record.month === selectedMonth && !record.legacy && record.schemaVersion === 2);
-  const detailsEmployee = employees.find(employee => employee.uid === detailsId);
+  const detailsEmployee = activeEmployees.find(employee => employee.uid === detailsId);
   const details = detailsEmployee ? calculate(detailsEmployee) : null;
   const busy = approving || saving !== null;
 
   function updateField<Key extends keyof PayrollSettings>(employee: UserData, field: Key, value: PayrollSettings[Key]) {
     if (busy) return;
     setDrafts(previous => {
-      const current = previous[employee.uid] ?? { values: settingsOf(employee), baseline: baselineOf(employee) };
+      const current = previous[employee.uid] ?? { values: settingsOf(employee), baseline: inputs.get(employee.uid)!.baseline };
       const values = { ...current.values, [field]: value, isSeveranceIncluded: false };
       if (field === 'dependents' || field === 'childrenUnder20') values.dependents = Math.max(1, values.dependents, values.childrenUnder20 + 1);
       return { ...previous, [employee.uid]: { ...current, values } };
@@ -161,8 +181,8 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
   }
   async function saveSettings(employee: UserData) {
     const scopeAtStart = scope;
-    const draft = drafts[employee.uid] ?? { values: settingsOf(employee), baseline: baselineOf(employee) };
-    const values = draft.values;
+    const draft = drafts[employee.uid] ?? { values: settingsOf(employee), baseline: inputs.get(employee.uid)!.baseline };
+    const values = { ...draft.values, isSeveranceIncluded: false };
     if (![values.annualSalary, values.nonTaxable, values.dependents, values.childrenUnder20, values.bonus].every(Number.isSafeInteger) ||
       values.annualSalary < 0 || values.nonTaxable < 0 || values.bonus < 0 || values.dependents < 1 || values.dependents > 100 || values.childrenUnder20 < 0 || values.childrenUnder20 > 99 ||
       !['ANNUAL', 'MONTHLY', 'IRREGULAR'].includes(values.salaryType) ||
@@ -170,21 +190,15 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
       typeof values.employmentInsuranceIncluded !== 'boolean') {
       setError('급여·비과세액·상여금은 0 이상의 정수, 부양가족은 1~100명, 자녀는 0~99명으로 입력해 주세요.'); return;
     }
-    if (employee.isSeveranceIncluded && !window.confirm(`${employee.name}님의 기존 급여 금액을 확인하셨습니까? 저장된 연봉 ${won(values.annualSalary)}을 12개월로 나눠 계산합니다. 금액을 검토한 뒤 저장해 주세요.`)) return;
+    if (settingsOf(employee).isSeveranceIncluded && !window.confirm(`${employee.name}님의 기존 급여 금액을 확인하셨습니까? 저장된 연봉 ${won(values.annualSalary)}을 12개월로 나눠 계산합니다. 금액을 검토한 뒤 저장해 주세요.`)) return;
     setSaving(employee.uid); setError(''); setMessage('');
     try {
       assertPayrollSession(scopeAtStart);
-      await runTransaction(db, async transaction => {
-        const reference = doc(db, 'UserProfile', employee.uid);
-        const snapshot = await transaction.get(reference);
-        assertPayrollSession(scopeAtStart);
-        if (!snapshot.exists() || snapshot.data().companyId !== companyId) throw new Error('해당 회사의 직원 정보를 확인할 수 없습니다.');
-        if (baselineOf(snapshot.data()) !== draft.baseline) throw new Error('급여 설정이 다른 곳에서 변경되었습니다. 새로고침 후 최신 금액을 확인해 주세요. 입력 내용은 현재 화면에 유지됩니다.');
-        transaction.update(reference, { ...values, isSeveranceIncluded: false });
-      });
+      const updated = await payrollService.saveMonth(selectedYear, selectedMonth, employee.uid, values, draft.baseline);
       if (!isCurrent()) return;
+      setLoadedMonth(updated);
       setDrafts(previous => { const next = { ...previous }; delete next[employee.uid]; return next; });
-      setMessage(`${employee.name}님의 급여 설정을 저장했습니다.`);
+      setMessage(`${employee.name}님의 ${selectedMonth}월 입력값과 직원 급여 설정을 저장했습니다.`);
     } catch (failure) { if (isCurrent()) setError(failureMessage(failure)); }
     finally { if (isCurrent()) setSaving(null); }
   }
@@ -195,14 +209,22 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
       assertPayrollSession(scope);
       const preview = await payrollService.preview(selectedYear, selectedMonth);
       if (!isCurrent()) return;
+      const displayed = new Map(activeEmployees.map(employee => [employee.uid, calculate(employee)]));
+      if (preview.amounts.length !== displayed.size || preview.amounts.some(({ userId, amounts }) => {
+        const result = displayed.get(userId);
+        return !displayed.has(userId) || (['monthlyGross', 'nonTaxable', 'pension', 'health', 'longTerm', 'employment',
+          'incomeTax', 'localTax', 'totalDeductions', 'netPay'] as const).some(key => (result?.[key] ?? 0) !== amounts[key]);
+      })) {
+        changePeriod(selectedYear, selectedMonth, true);
+        setError('급여 대상이나 금액이 변경되어 다시 불러왔습니다. 확인 후 확정해 주세요.');
+        return;
+      }
       const taxName = preview.taxTable.source === 'uploaded' ? '관리자 등록 세액표' : '2026.03 공식 기본 세액표';
-      if (!window.confirm(`${selectedYear}년 ${selectedMonth}월 회사 전체 ${preview.employeeCount}명의 급여를 확정합니다.\n\n총 지급액: ${won(preview.totalGross)}\n총 공제액: ${won(preview.totalDeductions)}\n실지급액: ${won(preview.totalNet)}\n급여 0원: ${preview.zeroCount}명\n계산 기준: ${taxName}\n\n검색·본부·팀 필터와 관계없이 저장된 전체 직원 설정으로 확정되며 승인 후에는 정정·재승인 절차로만 변경할 수 있습니다. 계속하시겠습니까?`)) return;
-      const result = await payrollService.approve(selectedYear, selectedMonth, preview.fingerprint);
+      if (!window.confirm(`${selectedYear}년 ${selectedMonth}월 회사 전체 ${preview.employeeCount}명의 급여를 확정합니다.\n\n총 지급액: ${won(preview.totalGross)}\n총 공제액: ${won(preview.totalDeductions)}\n실지급액: ${won(preview.totalNet)}\n급여 0원: ${preview.zeroCount}명\n계산 기준: ${taxName}\n\n검색·본부·팀 필터와 관계없이 이 달의 전체 급여를 확정하며 승인 후에는 정정·재승인 절차로만 변경할 수 있습니다. 계속하시겠습니까?`)) return;
+      await payrollService.approve(selectedYear, selectedMonth, preview.fingerprint);
       if (!isCurrent()) return;
-      setYearRecords(previous => [result.record, ...previous.filter(record => record.id !== result.record.id)]);
-      setMessage('회사 전체 급여를 확정했습니다. 월별 급여대장과 직원별 연간 급여명세서 PDF를 다운로드할 수 있습니다.');
-      const refreshed = await payrollService.list(selectedYear);
-      if (isCurrent()) { setYearRecords(refreshed.records); setAnnualEmployees(refreshed.employees); }
+      changePeriod(selectedYear, selectedMonth, true);
+      setMessage('회사 전체 급여를 확정했습니다. 월별 급여대장과 직원별 연간 급여명세서를 내려받을 수 있습니다.');
     } catch (failure) { if (isCurrent()) setError(failureMessage(failure)); }
     finally { if (isCurrent()) setApproving(false); }
   }
@@ -279,14 +301,15 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
       });
       if (isCurrent()) {
         setHistoryRecords(previous => previous.filter(item => item.id !== record.id));
-        setYearRecords(previous => previous.filter(item => item.id !== record.id)); setMessage('이전 집계 이력을 삭제했습니다.');
+        if (approved?.id === record.id) changePeriod(selectedYear, selectedMonth, true);
+        setMessage('이전 집계 이력을 삭제했습니다.');
       }
     } catch (failure) { if (isCurrent()) setError(failureMessage(failure)); }
   }
 
   function employeeEditor(employee: UserData) {
     const settings = drafts[employee.uid]?.values ?? settingsOf(employee), result = calculate(employee);
-    const changed = !!drafts[employee.uid] || employee.isSeveranceIncluded === true;
+    const changed = !!drafts[employee.uid] || settingsOf(employee).isSeveranceIncluded === true;
     const isIrregular = settings.salaryType === 'IRREGULAR';
     const isMonthly = settings.salaryType === 'MONTHLY';
     const isMonthlyOrIrregular = isMonthly || isIrregular;
@@ -296,6 +319,8 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
         <div className="pyre-avatar" aria-hidden="true">{employee.name?.slice(0, 1)}</div>
         <div>
           <h3>{employee.name}</h3>
+          <p>{{ saved: '이 달 저장값', previous: '직전 월 확정 기준', profile: '직원 기본 설정' }[inputs.get(employee.uid)!.source]}</p>
+          {inputs.get(employee.uid)?.checkBonus && <p className="pyre-warning">이전 자료에 상여 구분이 없습니다. 기본급과 상여 배분을 확인하세요.</p>}
           <p>{getRoleDisplayName(employee, companyData)}</p>
           <p>{divisions.find(item => item.id === employee.divisionId)?.name || '본부 미배정'} · {teams.find(item => item.id === employee.teamId)?.name || '팀 미배정'}</p>
         </div>
@@ -335,7 +360,7 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
             <Button disabled={busy || settings.bonus === 0} onClick={() => updateField(employee, 'bonus', 0)}>초기화</Button>
           </span>
         </div>
-        {employee.isSeveranceIncluded && <p className="pyre-warning">기존 급여 금액을 확인하고 설정을 저장해 주세요.</p>}
+        {settingsOf(employee).isSeveranceIncluded && <p className="pyre-warning">기존 급여 금액을 확인하고 설정을 저장해 주세요.</p>}
       </div>
       <div className="pyre-deductions">
         {isIrregular ? (
@@ -376,24 +401,47 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
 
   if (loading) return <div className="pyre-screen pyre-loading" role="status"><Loader2 size={22} className="animate-spin" />급여 정보를 불러오는 중입니다.</div>;
   return <div className="salary-screen pyre-screen"><div className="pyre-workspace">
-    {showHistoryManager && <PayrollHistoryManager scope={scope} onClose={() => setShowHistoryManager(false)} onApproved={(year, month) => { setListLoading(true); setYearRecords([]); setAnnualEmployees([]); setAnnualEmployeeId(''); setSelectedYear(year); setSelectedMonth(month); setApprovedHistoryRefresh(value => value + 1); }} />}
+    {showHistoryManager && <PayrollHistoryManager scope={scope} initialRecord={correcting ? approved : null}
+      onClose={() => { setShowHistoryManager(false); setCorrecting(false); }}
+      onApproved={(year, month) => { setCorrecting(false); changePeriod(year, month, true); }} />}
     <header className="pyre-heading"><div><PageTitle>급여관리</PageTitle><p>월별 급여대장과 직원별 연간 급여명세서를 PDF로 보관합니다.</p></div><div className="pyre-heading-actions"><Button disabled={busy} onClick={() => setShowHistoryManager(true)}><History size={17} />과거 급여 등록·정정</Button><Button onClick={() => { setShowHistory(true); void fetchHistory(); }}><History size={17} />과거 승인 내역</Button></div></header>
     {error && <p className="pyre-alert pyre-error" role="alert">{error}</p>}{message && <p className="pyre-alert pyre-success" role="status">{message}</p>}
-    <Panel className="pyre-tax"><div><strong>적용 세액표</strong><span>{taxLoading ? '확인 중' : taxStatus.source === 'uploaded' ? '관리자 등록 세액표' : '2026.03 공식 기본 세액표'}</span></div>
+    {workspace && !approved && <Panel className="pyre-tax"><div><strong>적용 세액표</strong><span>{taxLoading ? '확인 중' : taxStatus.source === 'uploaded' ? '관리자 등록 세액표' : '2026.03 공식 기본 세액표'}</span></div>
       {taxStatus.fileName && <p>등록 파일: {taxStatus.fileName}{taxStatus.updateDate ? ` · 등록일 ${taxStatus.updateDate.slice(0, 10)}` : ''}</p>}
       <p>적용일 {taxStatus.effectiveFrom || '2026-03-01'} · {taxStatus.bracketCount}개 급여 구간 · 자녀 공제는 8~20세 대상 자녀만 입력하세요.</p>
       {(taxStatus.reason || taxReadError) && <p className="pyre-warning" role="alert">{taxReadError || `등록 세액표 검증 오류: ${taxStatus.reason} 전체 공식 기본표로 계산합니다.`}</p>}
       {taxStatus.source === 'uploaded' && taxStatus.highIncomeSource !== 'uploaded' && <p className="pyre-warning">1,000만원 이상 급여는 등록표의 기준 세액이 없어 공식 기본표 산식을 사용합니다.</p>}
-    </Panel>
-    <div className="pyre-summary-layout"><Panel className="pyre-period"><h2>급여 대상 기간</h2><div><Select aria-label="급여 대상 연도" disabled={busy} value={selectedYear} onChange={event => { setListLoading(true); setYearRecords([]); setAnnualEmployees([]); setAnnualEmployeeId(''); setSelectedYear(Number(event.target.value)); }}>{years.map(year => <option key={year} value={year}>{year}년</option>)}</Select><Select aria-label="급여 대상 월" disabled={busy} value={selectedMonth} onChange={event => setSelectedMonth(Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}월</option>)}</Select></div><p>보험료는 선택한 급여 귀속월을 기준으로 계산합니다. 과거 확정액은 승인 이력에서 확인하세요.</p></Panel>
-      <Panel className="pyre-summary"><h2>조회 목록 예상 합계 <span>{filteredEmployees.length}명</span></h2><dl><div><dt>총 지급액</dt><dd>{won(totals.gross)}</dd></div><div><dt>총 공제액</dt><dd>{won(totals.deductions)}</dd></div><div><dt>예상 실지급액</dt><dd>{won(totals.net)}</dd></div></dl><p>본부·팀·이름으로 조회한 목록의 예상 금액입니다. 월 급여 확정은 회사 전체 저장 설정으로 진행합니다.</p></Panel></div>
-    <Panel className="pyre-report-actions"><div><h2>{selectedYear}년 {selectedMonth}월 회사 전체 급여대장</h2>{approved ? <p>확정 {approved.employeeCount}명 · 총 지급 {won(approved.totalGross)} · 실지급 {won(approved.totalNet)} · 승인일 {approved.approvedAtIso.slice(0, 10)}</p> : <p>저장된 회사 전체 직원 {activeEmployees.length}명의 급여를 서버에서 확인한 뒤 확정합니다.</p>}
+    </Panel>}
+    <div className="pyre-summary-layout"><Panel className="pyre-period"><h2>급여 대상 기간</h2><div><Select aria-label="급여 대상 연도" disabled={busy} value={selectedYear} onChange={event => changePeriod(Number(event.target.value), selectedMonth)}>{years.map(year => <option key={year} value={year}>{year}년</option>)}</Select><Select aria-label="급여 대상 월" disabled={busy} value={selectedMonth} onChange={event => changePeriod(selectedYear, Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}월</option>)}</Select></div><p>{approved?.legacy ? '직원별 상세가 없는 이전 집계입니다. 과거 급여 등록에서 원본을 보완할 수 있습니다.' : approved ? '최종 승인된 지급액과 공제액을 표시합니다.' : workspace?.previous
+        ? `${workspace.previous.year}년 ${workspace.previous.month}월 최종 지급액을 가져왔습니다. 상여금을 확인하세요. 보험료와 세금은 선택한 월 기준으로 계산합니다.`
+        : workspace ? '직전 월 확정 상세가 없어 직원 기본 설정과 이 달 저장값을 사용합니다.' : ''}</p></Panel>
+      {workspace ? <Panel className="pyre-summary"><h2>{approved?.legacy ? '이전 확정 집계' : approved ? '최종 확정 합계' : '조회 목록 예상 합계'} <span>{approved?.legacy ? approved.employeeCount : approved ? finalRows.length : filteredEmployees.length}명</span></h2><dl><div><dt>총 지급액</dt><dd>{won(totals.gross)}</dd></div><div><dt>총 공제액</dt><dd>{won(totals.deductions)}</dd></div><div><dt>{approved ? '실지급액' : '예상 실지급액'}</dt><dd>{won(totals.net)}</dd></div></dl>{!approved?.legacy && <p>본부·팀·이름으로 조회한 목록의 합계입니다.</p>}</Panel>
+        : <Panel className="pyre-summary">{monthFailure ? <><p role="alert">{monthFailure}</p><Button onClick={() => changePeriod(selectedYear, selectedMonth, true)}>다시 조회</Button></> : <p role="status">선택한 월의 급여를 확인하고 있습니다.</p>}</Panel>}</div>
+    {workspace && <>
+    <Panel className="pyre-report-actions"><div><h2>{selectedYear}년 {selectedMonth}월 회사 전체 급여대장</h2>{approved ? <p>확정 {approved.employeeCount}명 · 총 지급 {won(approved.totalGross)} · 실지급 {won(approved.totalNet)} · 승인일 {approved.approvedAtIso.slice(0, 10)}</p> : <p>회사 전체 직원 {activeEmployees.length}명의 급여를 서버에서 확인한 뒤 확정합니다.</p>}
       {edited.length > 0 && <p className="pyre-warning">설정 확인·저장 필요 {edited.length}명{legacyCount ? ` (이전 급여 설정 ${legacyCount}명)` : ''}. 모두 저장한 뒤 확정할 수 있습니다.</p>}
-      {!policySupported && <p className="pyre-warning">{policy?.policyPeriodReason === 'PENSION_LIMITS_PENDING' ? '2027년 7월부터 적용할 국민연금 기준소득월액 상·하한을 반영할 때까지 직전 상·하한으로 예상액을 표시합니다. 월 급여 확정은 새 상·하한 반영 후 가능합니다.' : policy?.policyPeriodReason === 'TAX_TABLE_EFFECTIVE_DATE' ? '등록 세액표의 적용일을 확인해 주세요. 급여 귀속월에 유효한 세액표가 필요합니다.' : '선택 기간은 현재 세액·보험 기준으로 확정할 수 없습니다. 이미 승인된 문서는 다운로드할 수 있습니다.'}</p>}</div><div className="pyre-action-buttons"><Button className="wf-btn-primary" disabled={busy || !!approved || edited.length > 0 || !policySupported || taxLoading || listLoading || !activeEmployees.length} onClick={() => void approvePayroll()}>{approving ? <Loader2 size={17} className="animate-spin" /> : <Banknote size={17} />}{approved ? '확정 완료' : '회사 전체 급여 확정'}</Button><Button disabled={!approved || !!downloading || listLoading} onClick={() => approved && void download('monthly', approved.id)}><Download size={17} />월별 급여대장 PDF</Button><Button disabled={!!downloading || listLoading || (!approved && !activeEmployees.length)} onClick={() => approved ? void download('monthlyExcel', approved.id) : void downloadEstimatedExcel()}><FileSpreadsheet size={17} />{approved ? '월별 급여대장 Excel' : '예상 급여대장 Excel'}</Button></div></Panel>
+      {!approved && !policySupported && <p className="pyre-warning">{policy?.policyPeriodReason === 'PENSION_LIMITS_PENDING' ? '2027년 7월부터 적용할 국민연금 기준소득월액 상·하한을 반영할 때까지 직전 상·하한으로 예상액을 표시합니다. 월 급여 확정은 새 상·하한 반영 후 가능합니다.' : policy?.policyPeriodReason === 'TAX_TABLE_EFFECTIVE_DATE' ? '등록 세액표의 적용일을 확인해 주세요. 급여 귀속월에 유효한 세액표가 필요합니다.' : '선택 기간은 현재 세액·보험 기준으로 확정할 수 없습니다. 이미 승인된 문서는 다운로드할 수 있습니다.'}</p>}</div><div className="pyre-action-buttons">{approved?.legacy ? <Button onClick={() => setShowHistoryManager(true)}>과거 급여 원본 등록</Button> : approved ? <Button className="wf-btn-primary" onClick={() => { setCorrecting(true); setShowHistoryManager(true); }}>확정 급여 정정</Button> : <Button className="wf-btn-primary" disabled={busy || !!approved || edited.length > 0 || !policySupported || taxLoading || listLoading || !activeEmployees.length} onClick={() => void approvePayroll()}>{approving ? <Loader2 size={17} className="animate-spin" /> : <Banknote size={17} />}회사 전체 급여 확정</Button>}<Button disabled={!approved || approved.legacy || !!downloading || listLoading} onClick={() => approved && void download('monthly', approved.id)}><Download size={17} />월별 급여대장 PDF</Button><Button disabled={approved?.legacy || !!downloading || listLoading || (!approved && !activeEmployees.length)} onClick={() => approved ? void download('monthlyExcel', approved.id) : void downloadEstimatedExcel()}><FileSpreadsheet size={17} />{approved ? '월별 급여대장 Excel' : '예상 급여대장 Excel'}</Button></div></Panel>
     <Panel className="pyre-annual"><div><h2>직원별 {selectedYear}년 급여명세서</h2><p>월별 확정 이력을 모아 생성합니다. 이력이 없는 월은 미확정으로 표시하며 퇴사자도 선택할 수 있습니다.</p></div><label>직원 선택<Select aria-label="연간 급여명세서 직원 선택" value={annualEmployeeId} disabled={listLoading || !!downloading} onChange={event => setAnnualEmployeeId(event.target.value)}><option value="">직원을 선택하세요</option>{annualEmployees.map(employee => <option key={employee.userId} value={employee.userId}>{employee.name}{employee.resignDate ? ` · 퇴사 ${employee.resignDate}` : ''}{employee.teamName ? ` · ${employee.teamName}` : ''}</option>)}</Select></label><Button disabled={!annualEmployeeId || !!downloading || listLoading} onClick={() => void download('annual', annualEmployeeId)}><Download size={17} />연간 급여명세서 PDF</Button></Panel>
     {downloading && <p className="pyre-inline-status" role="status"><Loader2 size={17} className="animate-spin" />{downloading.includes('Excel') ? '급여대장 Excel 파일을 생성하고 있습니다.' : '승인 자료로 PDF를 생성하고 있습니다.'}</p>}
-    <Panel className="pyre-filters"><label>본부<Select aria-label="급여 조회 본부" value={selectedDivision} onChange={event => { setSelectedDivision(event.target.value); setSelectedTeam('ALL'); }}><option value="ALL">전체 본부</option>{divisions.map(division => <option key={division.id} value={division.id}>{division.name}</option>)}</Select></label><label>팀<Select aria-label="급여 조회 팀" value={selectedTeam} onChange={event => setSelectedTeam(event.target.value)}><option value="ALL">전체 팀</option>{teams.filter(team => selectedDivision === 'ALL' || team.divisionId === selectedDivision).map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</Select></label><label className="pyre-search">직원 이름<div><Search size={17} aria-hidden="true" /><Input type="search" aria-label="급여 대상 직원 검색" placeholder="직원 이름 검색" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} /></div></label></Panel>
-    <div className="pyre-list-heading"><h2>급여 설정 <span>{filteredEmployees.length}명</span></h2><p>저장된 연봉을 12개월로 나누어 계산합니다. 설정 변경은 확정된 문서에 영향을 주지 않습니다.</p></div>
+    {!approved?.legacy && <>
+    <Panel className="pyre-filters"><label>본부<Select aria-label="급여 조회 본부" value={selectedDivision} onChange={event => { setSelectedDivision(event.target.value); setSelectedTeam('ALL'); }}><option value="ALL">전체 본부</option>{approved ? divisionNames.map(name => <option key={name} value={name}>{name}</option>) : divisions.map(division => <option key={division.id} value={division.id}>{division.name}</option>)}</Select></label><label>팀<Select aria-label="급여 조회 팀" value={selectedTeam} onChange={event => setSelectedTeam(event.target.value)}><option value="ALL">전체 팀</option>{approved ? teamNames.map(name => <option key={name} value={name}>{name}</option>) : teams.filter(team => selectedDivision === 'ALL' || team.divisionId === selectedDivision).map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</Select></label><label className="pyre-search">직원 이름<div><Search size={17} aria-hidden="true" /><Input type="search" aria-label="급여 대상 직원 검색" placeholder="직원 이름 검색" value={searchTerm} onChange={event => setSearchTerm(event.target.value)} /></div></label></Panel>
+    {approved ? <>
+      <div className="pyre-list-heading"><h2>최종 확정 급여 <span>{finalRows.length}명</span></h2></div>
+      <div className="pyre-employees">{finalRows.map(row => <article className="pyre-employee wf-panel" key={row.userId}>
+        <div className="pyre-person"><div><h3>{row.name}</h3><p>{[row.divisionName, row.teamName].filter(Boolean).join(' · ')}</p></div></div>
+        <div>총 지급액<p>{won(row.amounts.monthlyGross)}</p></div>
+        <div>총 공제액<p>{won(row.amounts.totalDeductions)}</p></div>
+        <div className="pyre-result"><span>실지급액</span><strong>{won(row.amounts.netPay)}</strong>
+          <div className="pyre-row-actions"><Button onClick={() => setDetailsId(row.userId)}>확정 상세</Button>
+            <Button disabled={!!downloading || listLoading} onClick={() => void download('annual', row.userId)}>연간 PDF</Button></div>
+        </div>
+      </article>)}</div>
+      {!finalRows.length && <p className="pyre-empty">선택한 조건의 직원이 없습니다.</p>}
+      {finalDetail && <PayrollDialog title={`${finalDetail.name}님 · ${selectedYear}년 ${selectedMonth}월 최종 급여`} onClose={() => setDetailsId(null)}>
+        <dl className="pyre-detail-rows">{finalItems(finalDetail).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{won(value)}</dd></div>)}</dl>
+      </PayrollDialog>}
+    </> : <>
+    <div className="pyre-list-heading"><h2>급여 설정 <span>{filteredEmployees.length}명</span></h2><p>이 달에 저장한 값이 우선합니다. 설정 저장 시 직원 기본 설정도 갱신됩니다.</p></div>
     <div className="pyre-employees">{filteredEmployees.map(employeeEditor)}</div>{!filteredEmployees.length && <Panel className="pyre-empty">선택한 조건의 직원이 없습니다. 검색어와 본부·팀 필터를 확인하세요.</Panel>}
     {detailsEmployee && details && <PayrollDialog title={`${detailsEmployee.name}님 예상 급여 산출 내역`} error={error} onClose={() => setDetailsId(null)}>
       <p className="pyre-dialog-note">{selectedYear}년 {selectedMonth}월 귀속 예상 급여입니다. 확정 금액은 승인 이력의 명세서에서 확인하세요.</p>
@@ -404,8 +452,20 @@ function PayrollWorkspace({ companyId, scope }: { companyId: string; scope: stri
         : `공제대상 가족 ${details.dependents}명 · 8~20세 자녀 ${details.children}명 · ${details.metadata.tableSource === 'uploaded' ? '관리자 등록 세액표' : '2026.03 공식 기본 세액표'}\n${insuranceDetailNote(details)}`}</p>
       <Button disabled={!!downloading} onClick={() => void download('annual', detailsEmployee.uid)}><Download size={17} />{selectedYear}년 확정 급여명세서 PDF</Button>
     </PayrollDialog>}
-    {showHistory && <PayrollDialog title="급여 지출 승인 이력" error={error} onClose={() => { historyRequest.current += 1; setShowHistory(false); setHistoryLoading(false); }}><div className="pyre-history-filters"><label>시작월<Input type="month" aria-label="급여 이력 시작월" value={historyStart} onChange={event => setHistoryStart(event.target.value)} /></label><label>종료월<Input type="month" aria-label="급여 이력 종료월" value={historyEnd} onChange={event => setHistoryEnd(event.target.value)} /></label><Button disabled={historyLoading} onClick={() => void fetchHistory()}>조회</Button></div><p className="pyre-dialog-note">발행된 승인본과 수정 이력은 보관됩니다. 금액 변경은 과거 급여 등록·정정 메뉴에서 정정·재승인 절차로 진행하세요. 이전 집계 기록은 직원별 상세자료가 없어 PDF/Excel을 생성할 수 없습니다.</p>{historyLoading ? <p role="status">승인 이력을 불러오는 중입니다.</p> : <div className="pyre-history-scroll"><table><thead><tr><th>승인 기간</th><th>인원</th><th>총 지급액</th><th>실지급액</th><th>승인 정보</th><th>문서·관리</th></tr></thead><tbody>{historyRecords.map(record => <tr key={record.id}><td>{record.year}년 {record.month}월<br /><small>{record.legacy ? '이전 집계' : '회사 전체 확정'}</small></td><td>{record.employeeCount}명</td><td>{won(record.totalGross)}</td><td>{won(record.totalNet)}</td><td>{record.approvedAtIso.slice(0, 10)}<br /><small>{record.approvedByName}</small></td><td>{record.legacy ? <div className="pyre-history-actions"><span>상세내역 없음</span><Button aria-label={`${record.year}년 ${record.month}월 이전 집계 삭제`} onClick={() => void deleteLegacy(record)}><Trash2 size={16} /></Button></div> : <div className="pyre-history-actions"><Button disabled={!!downloading} onClick={() => void download('monthly', record.id)}><Download size={16} />PDF</Button><Button disabled={!!downloading} onClick={() => void download('monthlyExcel', record.id)}><FileSpreadsheet size={16} />Excel</Button></div>}</td></tr>)}</tbody></table>{!historyRecords.length && <p className="pyre-empty">조회 기간의 승인 내역이 없습니다.</p>}</div>}</PayrollDialog>}
+    </>}</>}</>}
+    {showHistory && <PayrollDialog title="급여 지출 승인 이력" error={error} onClose={() => { historyRequest.current += 1; setShowHistory(false); setHistoryLoading(false); }}><div className="pyre-history-filters"><label>시작월<Input type="month" aria-label="급여 이력 시작월" value={historyStart} onChange={event => setHistoryStart(event.target.value)} /></label><label>종료월<Input type="month" aria-label="급여 이력 종료월" value={historyEnd} onChange={event => setHistoryEnd(event.target.value)} /></label><Button disabled={historyLoading} onClick={() => void fetchHistory()}>조회</Button></div><p className="pyre-dialog-note">각 월의 최종 승인 금액을 표시합니다. 금액 변경은 과거 급여 등록·정정 메뉴에서 정정·재승인 절차로 진행하세요. 이전 집계 기록은 직원별 상세자료가 없어 PDF/Excel을 생성할 수 없습니다.</p>{historyLoading ? <p role="status">승인 이력을 불러오는 중입니다.</p> : <div className="pyre-history-scroll"><table><thead><tr><th>승인 기간</th><th>인원</th><th>총 지급액</th><th>실지급액</th><th>승인 정보</th><th>문서·관리</th></tr></thead><tbody>{historyRecords.map(record => <tr key={record.id}><td>{record.year}년 {record.month}월<br /><small>{record.legacy ? '이전 집계' : '회사 전체 확정'}</small></td><td>{record.employeeCount}명</td><td>{won(record.totalGross)}</td><td>{won(record.totalNet)}</td><td>{record.approvedAtIso.slice(0, 10)}<br /><small>{record.approvedByName}</small></td><td>{record.legacy ? <div className="pyre-history-actions"><span>상세내역 없음</span><Button aria-label={`${record.year}년 ${record.month}월 이전 집계 삭제`} onClick={() => void deleteLegacy(record)}><Trash2 size={16} /></Button></div> : <div className="pyre-history-actions"><Button disabled={!!downloading} onClick={() => void download('monthly', record.id)}><Download size={16} />PDF</Button><Button disabled={!!downloading} onClick={() => void download('monthlyExcel', record.id)}><FileSpreadsheet size={16} />Excel</Button></div>}</td></tr>)}</tbody></table>{!historyRecords.length && <p className="pyre-empty">조회 기간의 승인 내역이 없습니다.</p>}</div>}</PayrollDialog>}
   </div></div>;
+}
+
+function finalItems(row: PayrollSnapshotRow): Array<[string, number]> {
+  const a = row.amounts, bonus = row.payInput?.bonus ?? 0;
+  const pay: Array<[string, number]> = row.payInput
+    ? [['과세 지급액(상여 제외)', a.basePay - bonus], ['상여금', bonus]]
+    : [['과세 지급액(상여 포함)', a.basePay]];
+  return [...pay, ['비과세액', a.nonTaxable],
+    ['총 지급액', a.monthlyGross], ['국민연금', a.pension], ['건강보험', a.health], ['장기요양보험', a.longTerm],
+    ['고용보험', a.employment], ['소득세', a.incomeTax], ['지방소득세', a.localTax], ['기타 공제', a.otherDeductions ?? 0],
+    ['총 공제액', a.totalDeductions], ['실지급액', a.netPay]];
 }
 
 function detailItems(result: PayrollResult): Array<[string, number]> {

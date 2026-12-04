@@ -60,6 +60,26 @@ function diffRows(before, rows, legacyTotals = null) {
   return { added, removed, changed, totals: { before: before?.sums || legacyTotals, after: sumPayrollRows(rows) } };
 }
 
+async function readPayrollPeriod(db, reader, companyId, year, month, canonicalId) {
+  const get = (source, ref) => source === db ? ref.get() : source.get(ref);
+  const query = db.collection('payroll_records').where('companyId', '==', companyId).where('year', '==', year).where('month', '==', month).limit(1001);
+  const [docs, canonical] = await Promise.all([get(reader, query), get(reader, db.collection('payroll_records').doc(canonicalId))]);
+  if (docs.size > 1000) fail('resource-exhausted', '해당 월의 기존 급여 이력이 너무 많습니다.');
+  const records = docs.docs.map(doc => ({ ...doc.data(), id: doc.id }));
+  if (canonical.exists) {
+    const value = canonical.data();
+    if (value.companyId !== companyId || value.year !== year || value.month !== month) fail('failed-precondition', '급여 문서 식별자의 충돌을 확인해 주세요.');
+    if (!records.some(row => row.id === canonicalId)) records.push({ ...value, id: canonicalId });
+  }
+  const modern = records.filter(row => row.schemaVersion === 2).sort((a, b) => String(a.approvedAtIso || '').localeCompare(String(b.approvedAtIso || '')) || (a.revision || 1) - (b.revision || 1));
+  const active = modern.find(row => row.id === canonicalId) || modern.at(-1) || null;
+  if (active) { try { validatePayrollRecord(active, companyId); } catch { fail('failed-precondition', '기존 승인 급여 상세자료를 확인해 주세요.'); } }
+  const legacy = records.filter(row => row.schemaVersion !== 2);
+  const latestLegacy = [...legacy].sort((a, b) => String(a.approvedAtIso || a.approvedAt?.toDate?.().toISOString() || '').localeCompare(String(b.approvedAtIso || b.approvedAt?.toDate?.().toISOString() || ''))).at(-1);
+  return { canonicalId, active, legacy, latestLegacy,
+    fingerprint: hash(records.sort((a, b) => a.id.localeCompare(b.id))), revision: active?.revision || 0 };
+}
+
 function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSourceFile }, hooks) {
   const { current, verifySession, recordSummary, payrollRecordId, identifier, inputShape, yearInput, monthInput,
     renderMonthlyPdf, renderMonthlyExcel, branding, pdfFile, excelFile, calculateRows } = hooks;
@@ -71,30 +91,13 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
     if (caller.uid !== user.uid || caller.companyId !== user.companyId || caller.role !== user.role) fail('permission-denied', '계정 또는 소속 회사가 변경되었습니다.');
     return caller;
   }
-  async function period(reader, user, year, month) {
-    const canonicalId = payrollRecordId(user.companyId, year, month);
-    const query = db.collection('payroll_records').where('companyId', '==', user.companyId).where('year', '==', year).where('month', '==', month).limit(1001);
-    const [docs, canonical] = await Promise.all([get(reader, query), get(reader, recordRef(canonicalId))]);
-    if (docs.size > 1000) fail('resource-exhausted', '해당 월의 기존 급여 이력이 너무 많습니다.');
-    const records = docs.docs.map(doc => ({ ...doc.data(), id: doc.id }));
-    if (canonical.exists) {
-      const value = canonical.data();
-      if (value.companyId !== user.companyId || value.year !== year || value.month !== month) fail('failed-precondition', '급여 문서 식별자의 충돌을 확인해 주세요.');
-      if (!records.some(row => row.id === canonicalId)) records.push({ ...value, id: canonicalId });
-    }
-    const modern = records.filter(row => row.schemaVersion === 2).sort((a, b) => String(a.approvedAtIso || '').localeCompare(String(b.approvedAtIso || '')) || (a.revision || 1) - (b.revision || 1));
-    const active = modern.find(row => row.id === canonicalId) || modern.at(-1) || null;
-    if (active) { try { validatePayrollRecord(active, user.companyId); } catch { fail('failed-precondition', '기존 승인 급여 상세자료를 확인해 주세요.'); } }
-    const legacy = records.filter(row => row.schemaVersion !== 2);
-    const latestLegacy = [...legacy].sort((a, b) => String(a.approvedAtIso || a.approvedAt?.toDate?.().toISOString() || '').localeCompare(String(b.approvedAtIso || b.approvedAt?.toDate?.().toISOString() || ''))).at(-1);
-    return { canonicalId, active, legacy, latestLegacy,
-      fingerprint: hash(records.sort((a, b) => a.id.localeCompare(b.id))), revision: active?.revision || 0 };
-  }
+  const period = (reader, user, year, month) => readPayrollPeriod(db, reader, user.companyId, year, month, payrollRecordId(user.companyId, year, month));
   function owned(data, user) { if (!data || data.companyId !== user.companyId) fail('not-found', '소속 회사의 급여 자료를 찾을 수 없습니다.'); return data; }
   async function loadDraft(reader, user, id) {
     const reference = draftRef(id), snapshot = await get(reader, reference);
     if (!snapshot.exists) fail('not-found', '급여 초안을 찾을 수 없습니다.');
     const draft = owned({ ...snapshot.data(), id: snapshot.id }, user);
+    if (draft.finalOnly && draft.status !== 'PENDING') return { reference, snapshot, draft };
     if (!['PENDING', 'APPROVED', 'CANCELLED'].includes(draft.status) || !Array.isArray(draft.rows)) fail('failed-precondition', '저장된 급여 초안 형식을 확인해 주세요.');
     return { reference, snapshot, draft };
   }
@@ -119,16 +122,16 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
       ...(draft.source ? { source: publicSource(draft.source) } : {}), ...(readonly ? { readonly: true } : {}),
       ...(draft.promotedRevision ? { promotedRevision: draft.promotedRevision } : {}) };
     if (full) {
-      const baseline = await draftRef(draft.id).collection('baseline').doc('original').get();
-      if (!baseline.exists || baseline.data().companyId !== user.companyId) fail('failed-precondition', '초안의 기준 자료가 없습니다.');
-      const before = baseline.data().record ? validatePayrollRecord(baseline.data().record, user.companyId) : null;
+      const baseline = draft.finalOnly ? null : await draftRef(draft.id).collection('baseline').doc('original').get();
+      if (baseline && (!baseline.exists || baseline.data().companyId !== user.companyId)) fail('failed-precondition', '초안의 기준 자료가 없습니다.');
+      const original = baseline ? baseline.data().record : state.active;
+      const before = original ? validatePayrollRecord(original, user.companyId) : null;
       result.rows = rowsChecked(draft.rows, user.companyId);
-      result.diff = diffRows(before, result.rows, baseline.data().legacyTotals || null);
+      result.diff = diffRows(before, result.rows, baseline ? baseline.data().legacyTotals : partialLegacyTotals(state.latestLegacy));
       if (Buffer.byteLength(JSON.stringify(result)) > 5 * 1024 * 1024) fail('resource-exhausted', '급여 검토 자료가 너무 큽니다.');
     }
     return result;
   }
-  function versionSnapshot(draft) { const { id, ...data } = draft; return { ...data, companyId: draft.companyId, draftId: id }; }
   async function saveSource(user, id, parsed) {
     if (!bucket || !Buffer.isBuffer(parsed.buffer) || parsed.buffer.length < 1 || parsed.buffer.length > MAX_SOURCE || parsed.source.size !== parsed.buffer.length || createHash('sha256').update(parsed.buffer).digest('hex') !== parsed.source.sha256) fail('invalid-argument', '원본 파일 정보와 크기를 확인해 주세요.');
     const extension = /\.(xlsx|csv)$/i.exec(parsed.source.name)?.[1].toLowerCase();
@@ -323,11 +326,9 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
           createdAtIso: time, createdBy: caller.uid, createdByName: nullableText(caller.name, 100), updatedAtIso: time,
           updatedBy: caller.uid, updatedByName: nullableText(caller.name, 100), ...(source ? { source } : {}) };
         data.dataHash = dataHash(data); bound(data);
-        const baseline = { companyId: caller.companyId, draftId: id, record: state.active || null, legacyTotals: partialLegacyTotals(state.latestLegacy), baseFingerprint: state.fingerprint };
-        bound(baseline); await verifySession(request);
-        const reference = draftRef(id);
-        tx.create(reference, data); tx.create(reference.collection('baseline').doc('original'), baseline);
-        tx.create(reference.collection('versions').doc(versionId(1)), versionSnapshot({ ...data, id }));
+        data.finalOnly = true;
+        await verifySession(request);
+        tx.create(draftRef(id), data);
         return { ...data, id };
       });
       committed = true;
@@ -358,18 +359,20 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
     catch { fail('failed-precondition', '급여 개정 이력의 상세자료를 확인해 주세요.'); }
     return { raw: snapshot, checked, revision: selected, rootId: reference.id, fingerprint: hash(snapshot), activeRevision: active.revision || 1 };
   }
-  function approvedWrapper(raw, user, id) {
-    const snapshot = snapshotOnly(raw);
-    return { companyId: user.companyId, recordId: id, revision: raw.revision || 1, snapshot,
-      dataHash: hash(snapshot), summary: { ...recordSummary({ ...snapshot, id }, user.companyId), companyId: user.companyId,
-        ...(raw.reason ? { reason: raw.reason } : {}), ...(raw.origin ? { origin: raw.origin } : {}),
-        ...(raw.source ? { source: publicSource(raw.source) } : {}) } };
-  }
   async function approve(request, user) {
     const input = request.data; inputShape(input, ['action', 'id', 'expectedDraftVersion']); const expected = integer(input.expectedDraftVersion);
     const result = await db.runTransaction(async tx => {
       const caller = await guard(request, user, tx), loaded = await loadDraft(tx, caller, input.id), draft = loaded.draft;
       if (draft.status === 'APPROVED' && draft.approvedFromDraftVersion === expected) {
+        if (draft.finalOnly) {
+          const head = await tx.get(recordRef(draft.canonicalRecordId));
+          const active = owned(head.data(), caller);
+          if (active.sourceDraftId !== draft.id || active.revision !== draft.promotedRevision) {
+            fail('aborted', '이미 처리된 초안이며 이후 다른 급여가 확정되었습니다. 최종본을 확인해 주세요.');
+          }
+          await verifySession(request);
+          return { record: recordSummary({ ...active, id: head.id }, caller.companyId), draftId: draft.id, revision: active.revision, idempotent: true };
+        }
         const archived = await tx.get(recordRef(draft.canonicalRecordId).collection('revisions').doc(revisionId(draft.promotedRevision)));
         const wrapper = owned(archived.data(), caller);
         if (!archived.exists || wrapper.recordId !== draft.canonicalRecordId || wrapper.revision !== draft.promotedRevision || wrapper.summary?.companyId !== caller.companyId || wrapper.dataHash !== hash(wrapper.snapshot)) fail('failed-precondition', '승인 결과를 확인하지 못했습니다.');
@@ -402,24 +405,20 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
       if (!Number.isSafeInteger(data.totalTax)) fail('invalid-argument', '소득세·지방소득세 합계가 저장 범위를 초과했습니다.');
       data.dataHash = hash({ ...data, approvedAt: approvedAtIso }); bound(data);
       validatePayrollRecord({ ...data, id: reference.id }, caller.companyId);
-      const finished = { ...draft, status: 'APPROVED', draftVersion: expected + 1, approvedFromDraftVersion: expected,
-        promotedRevision: revision, updatedAtIso: approvedAtIso, updatedBy: caller.uid, updatedByName: data.approvedByName };
-      const nextVersion = loaded.reference.collection('versions').doc(versionId(finished.draftVersion));
-      const priorBytes = state.active ? Buffer.byteLength(JSON.stringify(state.active)) : 0;
-      if (priorBytes + Buffer.byteLength(JSON.stringify(data)) * 3 + legacyRefs.reduce((size, { record }) => size + Buffer.byteLength(JSON.stringify(record)), 0) > 8 * 1024 * 1024) fail('resource-exhausted', '한 번에 승인·보관할 자료가 너무 큽니다.');
       if (oldArchive?.exists && (oldArchive.data().companyId !== caller.companyId || oldArchive.data().recordId !== reference.id ||
         oldArchive.data().dataHash !== hash(oldArchive.data().snapshot) || oldArchive.data().dataHash !== hash(snapshotOnly(state.active)))) fail('failed-precondition', '기존 개정 이력을 확인해 주세요.');
       await verifySession(request);
-      if (state.active && !oldArchive.exists) tx.create(reference.collection('revisions').doc(revisionId(state.revision)), approvedWrapper(state.active, caller, reference.id));
       for (const [index, { ref, record }] of legacyRefs.entries()) if (!legacyDocs[index].exists) {
         const backup = { companyId: caller.companyId, recordId: reference.id, legacyId: record.id, snapshot: record, dataHash: hash(record) };
         bound(backup); tx.create(ref, backup);
       }
-      const wrapper = approvedWrapper(data, caller, reference.id);
-      tx.create(reference.collection('revisions').doc(revisionId(revision)), wrapper); tx.set(reference, data);
-      const { id, ...finishedData } = finished;
-      tx.set(loaded.reference, finishedData); tx.create(nextVersion, versionSnapshot(finished));
-      return { record: wrapper.summary, draftId: id, revision, idempotent: false };
+      tx.set(reference, data);
+      tx.delete(db.collection('payroll_month_inputs').doc(state.canonicalId));
+      // A retry needs only the identity of the published month, never another copy of pay.
+      tx.set(loaded.reference, { companyId: caller.companyId, finalOnly: true, status: 'APPROVED',
+        canonicalRecordId: reference.id, approvedFromDraftVersion: expected, promotedRevision: revision,
+        ...(draft.source ? { source: draft.source } : {}) });
+      return { record: recordSummary({ ...data, id: reference.id }, caller.companyId), draftId: draft.id, revision, idempotent: false };
     });
     await current(request, user); return result;
   }
@@ -447,7 +446,8 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
       const data = { ...existing, rows, sums: sumPayrollRows(rows), reason, status: cancel ? 'CANCELLED' : 'PENDING',
         draftVersion: expected + 1, updatedAtIso: now().toISOString(), updatedBy: caller.uid, updatedByName: nullableText(caller.name, 100) };
       data.dataHash = dataHash(data); const { id, ...stored } = data; bound(stored); await verifySession(request);
-      tx.set(reference, stored); tx.create(reference.collection('versions').doc(versionId(data.draftVersion)), versionSnapshot(data));
+      if (cancel && existing.finalOnly) tx.set(reference, { companyId: caller.companyId, status: 'CANCELLED', finalOnly: true });
+      else tx.set(reference, stored);
       return { ...stored, id };
     });
     const result = await dto(user, draft); await current(request, user); return { draft: result };
@@ -468,7 +468,7 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
         taxTable: calculated.taxTable,
         draftVersion: expected + 1, updatedAtIso: now().toISOString(), updatedBy: caller.uid, updatedByName: nullableText(caller.name, 100) };
       data.dataHash = dataHash(data); const { id, ...stored } = data; bound(stored); await verifySession(request);
-      tx.set(reference, stored); tx.create(reference.collection('versions').doc(versionId(data.draftVersion)), versionSnapshot(data));
+      tx.set(reference, stored);
       return { ...stored, id };
     });
     const result = await dto(user, draft); await current(request, user); return { draft: result };
@@ -525,6 +525,7 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
     if (['getDraft', 'getDraftVersion', 'listDraftVersions'].includes(input.action)) {
       inputShape(input, input.action === 'getDraftVersion' ? ['action', 'id', 'draftVersion'] : ['action', 'id']);
       const loaded = await loadDraft(db, user, input.id);
+      if (loaded.draft.finalOnly && loaded.draft.status !== 'PENDING') fail('not-found', '검토가 끝난 초안입니다. 해당 월의 최종 급여를 확인해 주세요.');
       if (input.action === 'listDraftVersions') {
         const docs = await loaded.reference.collection('versions').select('companyId', 'draftId', 'draftVersion', 'status', 'reason', 'updatedAtIso', 'updatedByName', 'sums').limit(1001).get();
         if (docs.size > 1000) fail('resource-exhausted', '초안 변경 이력이 너무 많습니다.');
@@ -595,4 +596,4 @@ function createPayrollWorkflow({ db, bucket, now = () => new Date(), parseSource
   };
 }
 
-module.exports = { createPayrollWorkflow, editableAmounts, diffRows };
+module.exports = { readPayrollPeriod, createPayrollWorkflow, editableAmounts, diffRows };

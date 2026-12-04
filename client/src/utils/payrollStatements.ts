@@ -9,7 +9,19 @@ export interface PayrollIdentity {
   employeeNumber: string; joinDate: string; resignDate: string; position: string;
   divisionName: string; teamName: string;
 }
+export interface PayrollSettings {
+  annualSalary: number; salaryType: 'ANNUAL' | 'MONTHLY' | 'IRREGULAR'; bonus: number;
+  nonTaxable: number; dependents: number; childrenUnder20: number; isSeveranceIncluded: boolean;
+  withholdingTaxRate: '3.3' | '8.8'; employmentInsuranceIncluded: boolean;
+}
+export interface PayrollMonth {
+  companyId: string; year: number; month: number; approved: PayrollRecordSummary | null;
+  rows: PayrollSnapshotRow[]; previous: { year: number; month: number } | null;
+  inputs: Array<{ userId: string; values: PayrollSettings; baseline: string;
+    source: 'previous' | 'saved' | 'profile'; checkBonus: boolean }>;
+}
 export interface PayrollSnapshotRow extends PayrollIdentity {
+  payInput?: PayrollSettings;
   amounts: PayrollAmounts;
   calculation: { mode?: 'CALCULATED'; calculationVersion?: string; dependents: number; children: number; tableSource: string } |
     { mode: 'IMPORTED' | 'ADJUSTED'; tableSource: string };

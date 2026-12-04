@@ -316,7 +316,7 @@ async function financeExportDownload(page,button,extension){
 function confirmHistoricalPayroll(actor, draft) {
   const won = value => `${value.toLocaleString('ko-KR')}원`;
   const refunds = draft.rows.filter(row => ['pension', 'health', 'longTerm', 'employment', 'incomeTax', 'localTax', 'otherDeductions'].some(key => (row.amounts[key] ?? 0) < 0)).length;
-  actor.expectedPayrollConfirmation = `${draft.year}년 ${draft.month}월 회사 전체 ${draft.rows.length}명의 자료를 승인·발행합니까?\n\n총 지급액: ${won(draft.sums.monthlyGross)}\n공제합계: ${won(draft.sums.totalDeductions)}\n실지급액: ${won(draft.sums.netPay)}\n추가 ${draft.diff.added.length}명 · 제외 ${draft.diff.removed.length}명 · 변경 ${draft.diff.changed.length}명\n환급 등 음수 공제 포함 ${refunds}명\n\n이 월 전체를 새 개정본으로 발행합니다. 이전 승인본과 원본·수정 이력은 보관하며 연간 명세서에는 새 승인본이 반영됩니다. 승인 전까지 기존 승인본은 유지됩니다.`;
+  actor.expectedPayrollConfirmation = `${draft.year}년 ${draft.month}월 회사 전체 ${draft.rows.length}명의 자료를 승인·발행합니까?\n\n총 지급액: ${won(draft.sums.monthlyGross)}\n공제합계: ${won(draft.sums.totalDeductions)}\n실지급액: ${won(draft.sums.netPay)}\n추가 ${draft.diff.added.length}명 · 제외 ${draft.diff.removed.length}명 · 변경 ${draft.diff.changed.length}명\n환급 등 음수 공제 포함 ${refunds}명\n\n승인하면 이 달의 급여와 연간 명세서에 최종 금액이 반영됩니다. 새 정정 과정의 이전 금액과 초안별 사본은 저장하지 않습니다.`;
 }
 
 function forgedExpense(account, overrides = {}) {
@@ -1582,6 +1582,7 @@ test('insurance deductions follow the selected payroll month across October, Nov
     [2026, 11, '125,400원', '12,460원'],
     [2027, 1, '132,000원', '13,190원']
   ]) {
+    if (mm !== 10) admin.expectedPayrollConfirmation = '저장하지 않은 입력을 닫고 선택한 급여 월로 이동할까요?';
     await year.selectOption(String(yyyy));
     await month.selectOption(String(mm));
     // Unsaved annual pay with the fixture's monthly meal allowance yields a KRW 2,640,000 insurance base.
@@ -1635,10 +1636,10 @@ test('real payroll UI confirms full-company saved wages and downloads immutable 
   expect(preview.fingerprint).toMatch(/^[a-f0-9]{64}$/);
   const won = value => `${value.toLocaleString('ko-KR')}원`;
   const taxName = preview.taxTable.source === 'uploaded' ? '관리자 등록 세액표' : '2026.03 공식 기본 세액표';
-  admin.expectedPayrollConfirmation = `${year}년 ${month}월 회사 전체 ${preview.employeeCount}명의 급여를 확정합니다.\n\n총 지급액: ${won(preview.totalGross)}\n총 공제액: ${won(preview.totalDeductions)}\n실지급액: ${won(preview.totalNet)}\n급여 0원: ${preview.zeroCount}명\n계산 기준: ${taxName}\n\n검색·본부·팀 필터와 관계없이 저장된 전체 직원 설정으로 확정되며 승인 후에는 정정·재승인 절차로만 변경할 수 있습니다. 계속하시겠습니까?`;
+  admin.expectedPayrollConfirmation = `${year}년 ${month}월 회사 전체 ${preview.employeeCount}명의 급여를 확정합니다.\n\n총 지급액: ${won(preview.totalGross)}\n총 공제액: ${won(preview.totalDeductions)}\n실지급액: ${won(preview.totalNet)}\n급여 0원: ${preview.zeroCount}명\n계산 기준: ${taxName}\n\n검색·본부·팀 필터와 관계없이 이 달의 전체 급여를 확정하며 승인 후에는 정정·재승인 절차로만 변경할 수 있습니다. 계속하시겠습니까?`;
   admin.payrollRequests = [];
   await admin.page.getByRole('button', { name: '회사 전체 급여 확정', exact: true }).click();
-  await expect(admin.page.getByRole('button', { name: '확정 완료', exact: true })).toBeDisabled({ timeout: 65000 });
+  await expect(admin.page.getByRole('button', { name: '확정 급여 정정', exact: true })).toBeEnabled({ timeout: 65000 });
   expect(admin.payrollConfirmations).toBe(1);
   expect(admin.expectedPayrollConfirmation).toBe(null);
   const approvalCalls = admin.payrollRequests.filter(input => input.action === 'approve');
@@ -1697,7 +1698,7 @@ test('real payroll UI confirms full-company saved wages and downloads immutable 
   }
 });
 
-test('historical source import, correction and reapproval preserve original files and prior financial versions', async ({ browser }, testInfo) => {
+test('historical source import and correction keep the source and display only the final monthly amounts', async ({ browser }, testInfo) => {
   test.setTimeout(300000);
   const admin = await actorFor(browser, testInfo);
   await login(admin, fixtures.accounts.adminA);
@@ -1745,9 +1746,7 @@ test('historical source import, correction and reapproval preserve original file
   expect(draft.draftVersion).toBe(2);
   expect(draft.sums.netPay).toBe(3329620);
   const versions = callableResult(await payrollProbe(admin, { action: 'listDraftVersions', id: draft.id })).versions;
-  expect(versions.length).toBe(2);
-  const firstDraft = callableResult(await payrollProbe(admin, { action: 'getDraftVersion', id: draft.id, draftVersion: 1 })).draft;
-  expect(firstDraft.rows.find(row => row.userId === fixtures.accounts.adminA.uid).amounts.otherDeductions).toBe(10000);
+  expect(versions).toEqual([]);
   confirmHistoricalPayroll(admin, draft);
   await manager.getByRole('button', { name: '검토 완료·승인 발행', exact: true }).click();
   await expect(manager.getByRole('button', { name: '개정 1 PDF', exact: true })).toBeVisible({ timeout: 65000 });
@@ -1775,20 +1774,28 @@ test('historical source import, correction and reapproval preserve original file
   await expect(manager.getByRole('button', { name: '개정 2 PDF', exact: true })).toBeVisible({ timeout: 65000 });
   approved = await readHistoricalPayroll(month);
   expect(approved.revision).toBe(2); expect(approved.sums.netPay).toBe(3319620);
-  const original = await readHistoricalPayroll(month, 1), current = await readHistoricalPayroll(month, 2);
-  expect(original.sums.netPay).toBe(3329620); expect(current.sums.netPay).toBe(3319620);
-  expect(original.source.sha256).toBe(sourceHash); expect(current.source.sha256).toBe(sourceHash);
-  await payrollDownload(admin, manager.getByRole('button', { name: '개정 1 PDF', exact: true }), year);
+  expect(approved.source.sha256).toBe(sourceHash);
+  await expect(manager.getByRole('button', { name: '개정 1 PDF', exact: true })).toHaveCount(0);
   await payrollDownload(admin, manager.getByRole('button', { name: '개정 2 PDF', exact: true }), year);
-  const oldSource = manager.locator('.pymi-revisions article').filter({ hasText: '개정 1 · 이전 승인본' });
-  expect((await payrollSourceDownload(admin, oldSource.getByRole('button', { name: '보관 원본', exact: true }), filename)).equals(sourceBytes)).toBe(true);
-  expect(admin.payrollRequests.some(input => input.action === 'monthlyPdf' && input.id === approved.id && input.revision === 1)).toBe(true);
+  const currentSource = manager.locator('.pymi-revisions article').filter({ hasText: '개정 2 · 현재 승인본' });
+  expect((await payrollSourceDownload(admin, currentSource.getByRole('button', { name: '보관 원본', exact: true }), filename)).equals(sourceBytes)).toBe(true);
   expect(admin.payrollConfirmations).toBe(2);
   expect(await admin.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await admin.page.screenshot({ path: testInfo.outputPath(`payroll-revisions-${testInfo.project.use.viewport.width}px.png`), fullPage: true });
   await manager.getByRole('button', { name: '과거 급여 등록·정정 닫기', exact: true }).click();
   await expect(admin.page.getByRole('combobox', { name: '급여 대상 연도', exact: true })).toHaveValue(String(year));
   await expect(admin.page.getByRole('combobox', { name: '급여 대상 월', exact: true })).toHaveValue(String(month));
+  const selector = admin.page.getByRole('combobox', { name: '급여 대상 월', exact: true });
+  await selector.selectOption(String(month + 1));
+  await selector.selectOption(String(month));
+  await expect(admin.page.locator('.pyre-summary')).toContainText('3,319,620원');
+  await expect(admin.page.locator('.pyre-employee')).toHaveCount(2);
+  await admin.page.locator('.pyre-employee').filter({ hasText: name }).getByRole('button', { name: '확정 상세' }).click();
+  await expect(admin.page.locator('.pyre-detail-rows')).toContainText('30,000원');
+  await admin.page.getByRole('button', { name: /최종 급여 닫기/ }).click();
+  await admin.page.getByRole('button', { name: '확정 급여 정정' }).click();
+  await expect(manager.getByLabel('급여 정정 시작 사유')).toBeVisible();
+  await manager.getByRole('button', { name: '과거 급여 등록·정정 닫기', exact: true }).click();
   await admin.page.getByRole('combobox', { name: '연간 급여명세서 직원 선택', exact: true }).selectOption(archiveId);
   await payrollDownload(admin, admin.page.getByRole('button', { name: '연간 급여명세서 PDF', exact: true }), year);
 

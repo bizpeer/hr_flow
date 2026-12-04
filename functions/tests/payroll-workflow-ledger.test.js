@@ -59,6 +59,7 @@ function mockDb(seed = {}) {
         get: ref => ref.get(),
         create: (ref, data) => { store.set(ref.path, cloneValue(data)); },
         set: (ref, data) => { store.set(ref.path, cloneValue(data)); },
+        delete: ref => { store.delete(ref.path); },
         update: (ref, patch) => { store.set(ref.path, { ...store.get(ref.path), ...cloneValue(patch) }); },
       };
       return fn(tx);
