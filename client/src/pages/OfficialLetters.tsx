@@ -17,6 +17,7 @@ import './DocumentsTheme.css';
 const emptyContent = (): LetterContent => ({ recipient: '', reference: '', title: '',
   body: '1. 귀사의 무궁한 발전을 기원합니다.\n\n2. 아래와 같이 안내드립니다.\n\n- 아 래 -\n\n\n끝.', attachments: '' });
 const documentLabels: Record<DocumentType, string> = { OFFICIAL: '공문', EMPLOYMENT: '재직증명서', CAREER: '경력증명서', DRAFTING: '기안·업무보고' };
+const creatableDocumentTypes: DocumentType[] = ['OFFICIAL', 'EMPLOYMENT', 'CAREER'];
 const certificateFieldLabels: Record<keyof CertificateContent, string> = { nameKo: '한글 성명', nameEn: '영문 성명', birthDate: '생년월일', address: '주소', division: '소속', position: '직위', startDate: '입사일', endDate: '퇴사일', purpose: '제출 용도', department: '담당부서', contactName: '담당자', contactPhone: '연락처' };
 const emptyCertificate = (defaults: Partial<CertificateContent> = {}): CertificateContent => ({
   nameKo: '', nameEn: '', birthDate: '', address: '', division: '', position: '', startDate: '', endDate: '',
@@ -446,7 +447,7 @@ export function OfficialLetters() {
     <header className="documents-page-head">
       <div><PageTitle className="wf-title">서류 발급</PageTitle>
         <p className="text-slate-500 mt-2 text-sm">공문·재직증명서·경력증명서 및 미확정 수출서류(CI·PL·PI·Offer)를 작성하고 PDF로 출력합니다.</p></div>
-      <div className="documents-create-actions">{(Object.keys(documentLabels) as DocumentType[]).map(type => <button key={type} className={type === 'OFFICIAL' ? 'ol-primary' : 'ol-button'} disabled={busy} onClick={() => begin(type)}><Plus size={17} />{documentLabels[type]} 작성</button>)}<button type="button" className="ol-button" disabled={busy} onClick={openExportTab}><Globe size={17} />미확정 수출서류 작성</button></div>
+      <div className="documents-create-actions">{creatableDocumentTypes.map(type => <button type="button" key={type} className={type === 'OFFICIAL' ? 'ol-primary' : 'ol-button'} disabled={busy} onClick={() => begin(type)}><Plus size={17} aria-hidden="true" />{documentLabels[type]} 작성</button>)}<button type="button" className="ol-button" disabled={busy} onClick={openExportTab}><Globe size={17} aria-hidden="true" />미확정 수출서류 작성</button></div>
     </header>
     <div className="documents-tabs" aria-label="서류 관리 메뉴">
       <button aria-pressed={tab === 'documents'} className={tab === 'documents' ? 'ol-primary' : 'ol-button'} disabled={busy} onClick={() => { if (confirmLeaveSettings()) setTab('documents'); }}><FileText size={16} />서류함</button>
