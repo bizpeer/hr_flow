@@ -1,0 +1,1732 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Boxes, CheckCircle2, Download, ExternalLink, FileSpreadsheet,
+  FileText, Plus, RefreshCw, Save, Search, Sparkles, Stamp, Trash2, Upload,
+} from 'lucide-react';
+import {
+  exportDocsApi,
+  type ExportBundle,
+  type ExportDocType,
+  type ExportDraftSummary,
+  type ExportErpItemEntry,
+  type ExportErpPartner,
+  type ExportHsSuggestion,
+} from '../services/exportDocsClient';
+
+function todayIso(): string {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+}
+
+function emptyBundle(companyId: string, companyName = ''): ExportBundle {
+  const date = todayIso();
+  const compact = date.replace(/-/g, '');
+  return {
+    companyId,
+    shipper: {
+      companyName: companyName || '',
+      addressLine1: '',
+      addressLine2: 'Republic of Korea',
+      telFax: '',
+      signerName: '',
+      signerTitle: 'CEO',
+      taxId: '',
+    },
+    consignee: {
+      companyName: '',
+      addressLine1: '',
+      addressLine2: '',
+      telFax: '',
+      destination: '',
+      contactAttn: '',
+    },
+    bank: {
+      bankName: '',
+      bankAddress: 'SEOUL, REPUBLIC OF KOREA',
+      swiftCode: '',
+      accountNo: '',
+      beneficiary: companyName || '',
+    },
+    terms: {
+      offerNo: `OF-${compact}-001`,
+      offerDate: date,
+      proformaNo: `PI-${compact}-001`,
+      proformaDate: date,
+      invoiceNo: `CI-${compact}-001`,
+      invoiceDate: date,
+      notifyParty: 'Same as Consignee',
+      lcNoAndDate: '',
+      lcIssuingBank: '',
+      buyerPoNo: '',
+      currency: 'USD',
+      deliveryTerm: 'FOB Incheon, Korea',
+      paymentTerm: 'US Dollar T/T in Advance',
+      portOfLoading: 'Incheon, Korea',
+      finalDestination: '',
+      departureDate: date,
+      carrier: 'DHL / Air Cargo',
+      countryOfOrigin: 'Republic of Korea',
+      shipmentLeadTime: 'Within 15 days after receipt of payment',
+      offerValidity: 'Within 15 days from issued date',
+      packingSpec: 'Export standard carton packing',
+      inspectionTerm: "Manufacturer's inspection to be final",
+      remarks: 'Made in Korea. All goods are brand new.',
+    },
+    items: [
+      {
+        itemType: 'Goods',
+        description: '',
+        hsCode: '',
+        unit: 'EA',
+        quantity: 1,
+        unitPrice: 0,
+        shippingMarks: 'N/M',
+        notes: '',
+      },
+    ],
+    packing: [
+      {
+        cartonMarks: '1',
+        presetName: 'Export Carton',
+        description: 'Export Carton',
+        hsCode: '',
+        cartons: 1,
+        unitNetWeightKg: 5,
+        unitGrossWeightKg: 6,
+        lengthCm: 40,
+        widthCm: 35,
+        heightCm: 30,
+      },
+    ],
+  };
+}
+
+function triggerBase64Download(base64: string, filename: string, mimeType: string) {
+  const bytes = Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (file.size > 3 * 1024 * 1024) {
+      reject(new Error('이미지 크기는 3MB 이하여야 합니다.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('파일을 읽지 못했습니다.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function ExportDocsPanel({
+  companyId,
+  companyName,
+}: {
+  companyId: string;
+  companyName: string;
+}) {
+  const [drafts, setDrafts] = useState<ExportDraftSummary[]>([]);
+  const [activeDraftId, setActiveDraftId] = useState<string>('');
+  const [draftTitle, setDraftTitle] = useState('');
+  const [bundle, setBundle] = useState<ExportBundle>(() => emptyBundle(companyId, companyName));
+  const [erpItems, setErpItems] = useState<ExportErpItemEntry[]>([]);
+  const [erpPartners, setErpPartners] = useState<ExportErpPartner[]>([]);
+  const [erpSearch, setErpSearch] = useState('');
+  const [erpOpen, setErpOpen] = useState(false);
+
+  const [hsQuery, setHsQuery] = useState('');
+  const [hsMaterial, setHsMaterial] = useState('');
+  const [hsCategory, setHsCategory] = useState('ALL');
+  const [hsSuggestions, setHsSuggestions] = useState<ExportHsSuggestion[]>([]);
+  const [hsBusy, setHsBusy] = useState(false);
+
+  const [brandingOpen, setBrandingOpen] = useState(false);
+  const [brandingMeta, setBrandingMeta] = useState({
+    hasSeal: false,
+    hasSignature: false,
+    inheritedOfficialSeal: false,
+    sealWidthMm: 24,
+    sealHeightMm: 24,
+    signatureWidthMm: 42,
+    signatureHeightMm: 16,
+  });
+  const [pendingSealData, setPendingSealData] = useState<string | undefined>(undefined);
+  const [pendingSigData, setPendingSigData] = useState<string | undefined>(undefined);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const loadWorkspace = useCallback(async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const [draftRes, erpRes, brandRes] = await Promise.all([
+        exportDocsApi.listDrafts(companyId),
+        exportDocsApi.loadErpBootstrap(companyId),
+        exportDocsApi.getBranding(companyId),
+      ]);
+      if (!mountedRef.current) return;
+      setDrafts(draftRes.drafts);
+      setErpItems(erpRes.items);
+      setErpPartners(erpRes.partners);
+      setBrandingMeta(brandRes);
+
+      // Populate default shipper info from company profile if still blank
+      const prof = erpRes.companyProfile;
+      setBundle(prev => {
+        if (prev.shipper.addressLine1 || prev.items[0]?.description) return prev;
+        return {
+          ...prev,
+          shipper: {
+            ...prev.shipper,
+            companyName: prof.companyNameEn || prof.companyNameKo || prev.shipper.companyName,
+            addressLine1: prof.addressEn || prof.address || prev.shipper.addressLine1,
+            telFax: prof.phone || prev.shipper.telFax,
+            signerName: prof.representativeEn || prof.representative || prev.shipper.signerName,
+            taxId: prof.registrationNumber || prev.shipper.taxId,
+          },
+          bank: {
+            ...prev.bank,
+            bankName: prof.bankDetails ? prof.bankDetails.split('\n')[0].slice(0, 120) : prev.bank.bankName,
+            beneficiary: prof.companyNameEn || prof.companyNameKo || prev.bank.beneficiary,
+          },
+        };
+      });
+    } catch (e) {
+      if (mountedRef.current) {
+        setError(e instanceof Error ? e.message : '수출서류 서비스를 불러오지 못했습니다.');
+      }
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }, [companyId]);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  async function runHsSearch(useAi: boolean) {
+    if (!hsQuery.trim()) return;
+    setHsBusy(true);
+    setError('');
+    try {
+      if (useAi) {
+        const res = await exportDocsApi.recommendHsAi(companyId, {
+          query: hsQuery.trim(),
+          material: hsMaterial.trim() || undefined,
+        });
+        if (mountedRef.current) {
+          setHsSuggestions(res.results);
+          setNotice(
+            res.aiEnabled
+              ? `Gemini AI(${res.model}) 및 관세청 HSK 통합 세번 추천 결과를 불러왔습니다.`
+              : '내장 HSK 10단위 세번 추천 결과를 불러왔습니다.',
+          );
+        }
+      } else {
+        const res = await exportDocsApi.searchHs(companyId, hsQuery.trim(), hsCategory, false);
+        if (mountedRef.current) setHsSuggestions(res.results);
+      }
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : 'HS Code 조회 실패');
+    } finally {
+      if (mountedRef.current) setHsBusy(false);
+    }
+  }
+
+  async function askAiForErpItem(entry: ExportErpItemEntry) {
+    setHsBusy(true);
+    setError('');
+    try {
+      const res = await exportDocsApi.recommendHsAi(companyId, {
+        query: entry.item.name,
+        specification: entry.item.specification,
+      });
+      const top = res.results[0];
+      if (!top) {
+        setNotice('추천 후보를 찾지 못했습니다. 품명을 구체적으로 검색해 주세요.');
+        return;
+      }
+      await exportDocsApi.saveErpHsMapping(companyId, {
+        itemId: entry.item.id,
+        itemCode: entry.item.code,
+        itemName: entry.item.name,
+        hsCode: top.hsCode,
+        exportDescriptionEn: top.nameEn.split('(')[0].trim() || entry.item.name,
+        defaultUnit: entry.item.unit || top.defaultUnit,
+        defaultUnitPriceUsd: entry.item.salePrice || 0,
+      });
+      if (!mountedRef.current) return;
+      setErpItems(prev =>
+        prev.map(row =>
+          row.item.id === entry.item.id
+            ? {
+                ...row,
+                recommendedHsCode: top.hsCode,
+                confidence: 'CONFIRMED',
+                savedMapping: {
+                  hsCode: top.hsCode,
+                  exportDescriptionEn: top.nameEn.split('(')[0].trim() || entry.item.name,
+                  defaultUnit: entry.item.unit || top.defaultUnit,
+                  defaultUnitPriceUsd: entry.item.salePrice || 0,
+                },
+              }
+            : row,
+        ),
+      );
+      setNotice(`[${entry.item.name}] 품목에 추천 HS Code(${top.hsCode})를 매핑·저장했습니다.`);
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : 'AI HS 추천 중 오류가 발생했습니다.');
+    } finally {
+      if (mountedRef.current) setHsBusy(false);
+    }
+  }
+
+  function addItemToBundle(item: {
+    description: string;
+    hsCode: string;
+    unit: string;
+    unitPrice: number;
+    erpItemId?: string;
+    notes?: string;
+  }) {
+    setBundle(prev => {
+      const nonBlank = prev.items.filter(row => row.description.trim().length > 0);
+      return {
+        ...prev,
+        items: [
+          ...nonBlank,
+          {
+            itemType: 'Goods',
+            description: item.description,
+            hsCode: item.hsCode,
+            unit: item.unit || 'EA',
+            quantity: 1,
+            unitPrice: item.unitPrice || 0,
+            shippingMarks: 'N/M',
+            notes: item.notes || '',
+            erpItemId: item.erpItemId,
+          },
+        ],
+      };
+    });
+    setNotice(`수출 품목 행에 [${item.description}] 항목을 추가했습니다.`);
+  }
+
+  function applyErpPartner(partnerId: string) {
+    const found = erpPartners.find(p => p.id === partnerId);
+    if (!found) return;
+    setBundle(prev => ({
+      ...prev,
+      consignee: {
+        ...prev.consignee,
+        companyName: found.name,
+        addressLine1: found.address || '',
+        addressLine2: found.country || '',
+        telFax: found.phone || '',
+        destination: found.country || '',
+        contactAttn: found.contactName || '',
+      },
+      terms: {
+        ...prev.terms,
+        finalDestination: found.country || prev.terms.finalDestination,
+      },
+    }));
+  }
+
+  async function handleUploadXlsx(file: File) {
+    setBusy(true);
+    setError('');
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+      const res = await exportDocsApi.parseXlsx(companyId, btoa(binary));
+      if (!mountedRef.current) return;
+      setBundle(res.bundle);
+      setDraftTitle(`${res.bundle.consignee.companyName} · ${res.bundle.terms.invoiceNo}`);
+      if (res.extractedBranding.hasSeal || res.extractedBranding.hasSignature) {
+        const bMeta = await exportDocsApi.getBranding(companyId);
+        if (mountedRef.current) setBrandingMeta(bMeta);
+      }
+      setNotice('업로드한 Excel 파일의 수출 데이터·품목·패킹·인장/서명 정보를 불러왔습니다.');
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : 'Excel 파일을 읽지 못했습니다.');
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  async function handleSaveDraft() {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await exportDocsApi.saveDraft(companyId, {
+        id: activeDraftId || undefined,
+        title: draftTitle.trim() || undefined,
+        bundle,
+      });
+      if (!mountedRef.current) return;
+      setActiveDraftId(res.draft.id);
+      setDraftTitle(res.draft.title);
+      const list = await exportDocsApi.listDrafts(companyId);
+      if (mountedRef.current) setDrafts(list.drafts);
+      setNotice('미확정 수출서류 초안을 회사 보관함에 저장했습니다. (ERP 실물 재고 및 공문 번호에는 영향을 주지 않습니다.)');
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : '초안 저장 실패');
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  async function handleOpenDraft(id: string) {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await exportDocsApi.getDraft(companyId, id);
+      if (!mountedRef.current) return;
+      setActiveDraftId(res.draft.id);
+      setDraftTitle(res.draft.title);
+      setBundle(res.draft.bundle);
+      setNotice(`[${res.draft.title}] 미확정 수출서류를 불러왔습니다.`);
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : '초안을 불러오지 못했습니다.');
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  async function handleDeleteDraft(id: string, title: string) {
+    if (!window.confirm(`[${title}] 미확정 수출서류를 삭제할까요?`)) return;
+    setBusy(true);
+    setError('');
+    try {
+      await exportDocsApi.deleteDraft(companyId, id);
+      if (!mountedRef.current) return;
+      if (activeDraftId === id) {
+        setActiveDraftId('');
+        setDraftTitle('');
+        setBundle(emptyBundle(companyId, companyName));
+      }
+      setDrafts(prev => prev.filter(d => d.id !== id));
+      setNotice('미확정 수출서류를 삭제했습니다.');
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : '삭제 실패');
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  async function handleSaveBranding() {
+    setBusy(true);
+    setError('');
+    try {
+      const updated = await exportDocsApi.saveBranding(companyId, {
+        sealImageBase64: pendingSealData,
+        sealWidthMm: brandingMeta.sealWidthMm,
+        sealHeightMm: brandingMeta.sealHeightMm,
+        signatureImageBase64: pendingSigData,
+        signatureWidthMm: brandingMeta.signatureWidthMm,
+        signatureHeightMm: brandingMeta.signatureHeightMm,
+      });
+      if (!mountedRef.current) return;
+      setBrandingMeta(updated);
+      setPendingSealData(undefined);
+      setPendingSigData(undefined);
+      setNotice('수출서류 전용 인장(Stamp)·서명(Signature) 설정을 저장했습니다.');
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : '인장·서명 저장 실패');
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  async function handleDownloadPdf(docType: ExportDocType, targetBundle = bundle) {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await exportDocsApi.generatePdf(companyId, docType, targetBundle);
+      triggerBase64Download(res.base64, res.filename, 'application/pdf');
+      if (mountedRef.current) {
+        setNotice(`${res.filename} A4 PDF를 다운로드했습니다. 실제 인장·서명 치수를 유지하려면 100% 실제 크기로 인쇄해 주세요.`);
+      }
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : 'PDF 생성 실패');
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  async function handleDownloadXlsx() {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await exportDocsApi.generateXlsx(companyId, bundle);
+      triggerBase64Download(
+        res.base64,
+        res.filename,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      );
+      if (mountedRef.current) setNotice(`${res.filename} (7개 시트 수식·인장/서명 포함) 파일을 다운로드했습니다.`);
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : 'Excel 생성 실패');
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  // Live summary & validation checks
+  const goodsSubtotal = bundle.items
+    .filter(i => i.itemType === 'Goods')
+    .reduce((sum, i) => sum + (Number(i.quantity) || 0) * (Number(i.unitPrice) || 0), 0);
+  const shippingSubtotal = bundle.items
+    .filter(i => i.itemType !== 'Goods')
+    .reduce((sum, i) => sum + (Number(i.quantity) || 0) * (Number(i.unitPrice) || 0), 0);
+  const grandTotal = goodsSubtotal + shippingSubtotal;
+  const missingHsCount = bundle.items.filter(
+    i => i.itemType === 'Goods' && i.description.trim() && i.hsCode.replace(/[^0-9]/g, '').length < 6,
+  ).length;
+  const totalNw = bundle.packing.reduce(
+    (s, p) => s + (Number(p.cartons) || 0) * (Number(p.unitNetWeightKg) || 0),
+    0,
+  );
+  const totalGw = bundle.packing.reduce(
+    (s, p) => s + (Number(p.cartons) || 0) * (Number(p.unitGrossWeightKg) || 0),
+    0,
+  );
+  const totalCbm = bundle.packing.reduce(
+    (s, p) =>
+      s +
+      ((Number(p.cartons) || 0) *
+        (Number(p.lengthCm) || 0) *
+        (Number(p.widthCm) || 0) *
+        (Number(p.heightCm) || 0)) /
+        1_000_000,
+    0,
+  );
+
+  const filteredErpItems = erpItems.filter(row =>
+    `${row.item.code} ${row.item.name} ${row.item.specification || ''} ${row.recommendedHsCode}`
+      .toLowerCase()
+      .includes(erpSearch.trim().toLowerCase()),
+  );
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 p-4 text-sm text-slate-700">
+        <strong className="text-slate-900">미확정 수출서류(Offer · PI · CI · PL) 독립 생성 워크스페이스</strong>
+        <p className="mt-1">
+          이곳에서 생성·보관하는 수출서류는 <strong>미확정(Unconfirmed)</strong> 상태로 관리되며, 공문 발행번호를 소비하거나 ERP 실물 재고를 차감하지 않습니다. 회사 ERP 재고 목록과 거래처를 불러와 HS Code 추천·인장/서명 날인 A4 PDF 및 7시트 Excel을 즉시 출력할 수 있습니다.
+        </p>
+      </div>
+
+      {error && (
+        <div role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div role="status" className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
+          {notice}
+        </div>
+      )}
+
+      {/* 1. SAVED UNCONFIRMED EXPORT DRAFTS LIST */}
+      <section className="ol-card space-y-4" aria-label="미확정 수출서류 목록">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">미확정 수출서류 보관 목록 ({drafts.length})</h2>
+            <p className="text-xs text-slate-500">저장된 수출 견적·송장·포장명세서 초안을 열거나 즉시 PDF로 출력합니다.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="ol-primary"
+              disabled={busy}
+              onClick={() => {
+                setActiveDraftId('');
+                setDraftTitle('');
+                setBundle(emptyBundle(companyId, companyName));
+              }}
+            >
+              <Plus size={16} />새 미확정 수출서류
+            </button>
+            <label className="ol-button cursor-pointer">
+              <Upload size={16} />Excel(XTO 양식) 불러오기
+              <input
+                type="file"
+                accept=".xlsx"
+                hidden
+                disabled={busy}
+                onChange={e => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleUploadXlsx(f);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="ol-button"
+              disabled={busy}
+              onClick={() => setErpOpen(v => !v)}
+            >
+              <Boxes size={16} />ERP 회사 재고 연동 ({erpItems.length})
+            </button>
+            <button
+              type="button"
+              className="ol-button"
+              disabled={busy}
+              onClick={() => setBrandingOpen(v => !v)}
+            >
+              <Stamp size={16} />인장·서명 설정
+            </button>
+            <button
+              type="button"
+              className="ol-button"
+              disabled={busy}
+              onClick={() => void loadWorkspace()}
+            >
+              <RefreshCw size={16} />새로고침
+            </button>
+          </div>
+        </div>
+
+        {drafts.length > 0 ? (
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs font-semibold text-slate-600">
+                <tr>
+                  <th className="p-3">상태</th>
+                  <th className="p-3">문서 제목 · 번호</th>
+                  <th className="p-3">바이어 (Consignee)</th>
+                  <th className="p-3">총 청구액</th>
+                  <th className="p-3">작성자 · 수정일</th>
+                  <th className="p-3">작업</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {drafts.map(d => (
+                  <tr key={d.id} className={activeDraftId === d.id ? 'bg-indigo-50/60' : ''}>
+                    <td className="p-3 whitespace-nowrap">
+                      <span
+                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                          d.checkStatus === 'PASS'
+                            ? 'bg-emerald-50 text-emerald-800'
+                            : 'bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        미확정 · {d.checkStatus === 'PASS' ? '검증완료' : 'HS확인'}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      <strong className="text-slate-900">{d.title}</strong>
+                      <div className="text-xs text-slate-500">
+                        {d.invoiceNo} · {d.invoiceDate} · 품목 {d.itemCount}건
+                      </div>
+                    </td>
+                    <td className="p-3">{d.consigneeName}</td>
+                    <td className="p-3 font-semibold whitespace-nowrap">
+                      {d.currency} {d.grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                    </td>
+                    <td className="p-3 text-xs text-slate-500 whitespace-nowrap">
+                      {d.creatorName} · {new Date(d.updatedAt).toLocaleDateString('ko-KR')}
+                    </td>
+                    <td className="p-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          className="ol-button"
+                          disabled={busy}
+                          onClick={() => void handleOpenDraft(d.id)}
+                        >
+                          열기
+                        </button>
+                        <button
+                          type="button"
+                          className="ol-button text-red-700"
+                          disabled={busy}
+                          onClick={() => void handleDeleteDraft(d.id, d.title)}
+                          aria-label={`${d.title} 삭제`}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="rounded-xl bg-slate-50 p-4 text-center text-sm text-slate-500">
+            저장된 미확정 수출서류가 없습니다. 아래 양식에서 작성하거나 기존 Excel 파일을 불러와 저장하세요.
+          </p>
+        )}
+      </section>
+
+      {/* 2. STAMP & SIGNATURE SETTINGS DRAWER */}
+      {brandingOpen && (
+        <section className="ol-card space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">수출서류 인장(Stamp) · 서명(Signature) 등록</h3>
+              <p className="text-xs text-slate-500">
+                별도 수출 인장을 등록하지 않으면 회사 서류 템플릿에 등록된 대표자 인감을 자동으로 활용합니다(현재 상태:{' '}
+                <strong>
+                  {brandingMeta.hasSeal
+                    ? brandingMeta.inheritedOfficialSeal
+                      ? '회사 기본 인감 자동 연동 중'
+                      : '수출 전용 인장 등록됨'
+                    : '미등록'}
+                </strong>
+                , 서명: <strong>{brandingMeta.hasSignature ? '등록됨' : '미등록'}</strong>).
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+              <label className="ol-label">
+                수출 인장/스탬프 이미지 (PNG/JPEG, 3MB 이하)
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  className="ol-input"
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      void fileToDataUrl(f)
+                        .then(url => setPendingSealData(url))
+                        .catch(err => setError(err instanceof Error ? err.message : '오류'));
+                    }
+                  }}
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="ol-label">
+                  가로 (mm)
+                  <input
+                    type="number"
+                    min={5}
+                    max={60}
+                    step={0.5}
+                    className="ol-input"
+                    value={brandingMeta.sealWidthMm}
+                    onChange={e =>
+                      setBrandingMeta(p => ({ ...p, sealWidthMm: Number(e.target.value) || 24 }))
+                    }
+                  />
+                </label>
+                <label className="ol-label">
+                  세로 (mm)
+                  <input
+                    type="number"
+                    min={5}
+                    max={60}
+                    step={0.5}
+                    className="ol-input"
+                    value={brandingMeta.sealHeightMm}
+                    onChange={e =>
+                      setBrandingMeta(p => ({ ...p, sealHeightMm: Number(e.target.value) || 24 }))
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 p-4 space-y-3">
+              <label className="ol-label">
+                영문 서명권자 사인 이미지 (PNG/JPEG, 3MB 이하)
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  className="ol-input"
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      void fileToDataUrl(f)
+                        .then(url => setPendingSigData(url))
+                        .catch(err => setError(err instanceof Error ? err.message : '오류'));
+                    }
+                  }}
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="ol-label">
+                  가로 (mm)
+                  <input
+                    type="number"
+                    min={5}
+                    max={60}
+                    step={0.5}
+                    className="ol-input"
+                    value={brandingMeta.signatureWidthMm}
+                    onChange={e =>
+                      setBrandingMeta(p => ({ ...p, signatureWidthMm: Number(e.target.value) || 42 }))
+                    }
+                  />
+                </label>
+                <label className="ol-label">
+                  세로 (mm)
+                  <input
+                    type="number"
+                    min={5}
+                    max={60}
+                    step={0.5}
+                    className="ol-input"
+                    value={brandingMeta.signatureHeightMm}
+                    onChange={e =>
+                      setBrandingMeta(p => ({ ...p, signatureHeightMm: Number(e.target.value) || 16 }))
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="ol-primary"
+              disabled={busy}
+              onClick={() => void handleSaveBranding()}
+            >
+              <Save size={16} />인장·서명 설정 저장
+            </button>
+            <button type="button" className="ol-button" onClick={() => setBrandingOpen(false)}>
+              닫기
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* 3. COMPANY ERP INVENTORY BRIDGE */}
+      {erpOpen && (
+        <section className="ol-card space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">
+                회사 ERP 재고자산 목록 연계 ({erpItems.length}개 품목)
+              </h3>
+              <p className="text-xs text-slate-500">
+                우리 회사의 ERP 품목을 선택해 추천 HSK 세번을 확인하거나 AI 정밀 추천으로 매핑한 뒤 수출서류 품목에 바로 반영합니다.
+              </p>
+            </div>
+            <input
+              type="search"
+              placeholder="품목코드, 품목명, 규격, HS Code 검색..."
+              className="ol-input max-w-xs"
+              value={erpSearch}
+              onChange={e => setErpSearch(e.target.value)}
+            />
+          </div>
+          {filteredErpItems.length > 0 ? (
+            <div className="max-h-72 overflow-y-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-sm">
+                <thead className="sticky top-0 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <tr>
+                    <th className="p-2.5">품목코드</th>
+                    <th className="p-2.5">품목명 · 규격</th>
+                    <th className="p-2.5">추천/확정 HSK 10자리</th>
+                    <th className="p-2.5">단위</th>
+                    <th className="p-2.5">연계 작업</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {filteredErpItems.slice(0, 60).map(entry => (
+                    <tr key={entry.item.id}>
+                      <td className="p-2.5 font-mono text-xs">{entry.item.code}</td>
+                      <td className="p-2.5">
+                        <strong>{entry.item.name}</strong>
+                        {entry.item.specification && (
+                          <span className="ml-1.5 text-xs text-slate-500">
+                            ({entry.item.specification})
+                          </span>
+                        )}
+                      </td>
+                      <td className="p-2.5 font-semibold text-indigo-700">
+                        {entry.recommendedHsCode || '미지정'}{' '}
+                        <span className="text-xs text-slate-500">({entry.confidence})</span>
+                      </td>
+                      <td className="p-2.5">{entry.recommendedUnit}</td>
+                      <td className="p-2.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            className="ol-button"
+                            disabled={hsBusy}
+                            onClick={() => void askAiForErpItem(entry)}
+                          >
+                            <Sparkles size={14} />AI 세번매핑
+                          </button>
+                          <button
+                            type="button"
+                            className="ol-primary"
+                            onClick={() =>
+                              addItemToBundle({
+                                description:
+                                  entry.savedMapping?.exportDescriptionEn || entry.item.name,
+                                hsCode: entry.recommendedHsCode,
+                                unit: entry.recommendedUnit,
+                                unitPrice:
+                                  entry.savedMapping?.defaultUnitPriceUsd ||
+                                  entry.item.salePrice ||
+                                  0,
+                                erpItemId: entry.item.id,
+                                notes: entry.item.specification || '',
+                              })
+                            }
+                          >
+                            <Plus size={14} />품목 추가
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
+              표시할 ERP 재고 품목이 없습니다.
+            </p>
+          )}
+        </section>
+      )}
+
+      {/* 4. PRODUCT NAME -> HS CODE SEARCH + GEMINI AI ASSIST */}
+      <section className="ol-card space-y-4">
+        <div>
+          <h3 className="text-base font-bold text-slate-900">
+            상품명 기반 HS Code(HSK 10단위) 조회 및 Gemini AI 보조추천
+          </h3>
+          <p className="text-xs text-slate-500">
+            화장품, 신발, 의류, 이어폰, 전자부품, 가전기기, 건설장비 등 국·영문 상품명과 재질/용도를 입력하면 적합한 HSK 10자리 세번을 제시합니다.
+          </p>
+        </div>
+        <div className="grid gap-2 md:grid-cols-12">
+          <select
+            aria-label="산업군 분류"
+            className="ol-input md:col-span-3"
+            value={hsCategory}
+            onChange={e => setHsCategory(e.target.value)}
+          >
+            <option value="ALL">전체 산업군</option>
+            <option value="COSMETICS">화장품·뷰티</option>
+            <option value="FOOTWEAR_APPAREL">신발·의류·잡화</option>
+            <option value="AUDIO_CONSUMER_TECH">이어폰·음향·스마트기기</option>
+            <option value="ELECTRONIC_PARTS_IT">전자부품·반도체·IT</option>
+            <option value="HOME_APPLIANCES">가전·미용기기</option>
+            <option value="MEDICAL_AESTHETIC">의료기기·소모품</option>
+            <option value="CONSTRUCTION_MACHINERY">건설장비·산업기계</option>
+          </select>
+          <input
+            type="search"
+            placeholder="상품/제품명 (예: 스킨부스터, 런닝화, 면티셔츠, 무선이어폰, DRAM, 냉장고, 유압굴착기)"
+            className="ol-input md:col-span-4"
+            value={hsQuery}
+            onChange={e => setHsQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void runHsSearch(false);
+              }
+            }}
+          />
+          <input
+            type="text"
+            placeholder="재질·용도 힌트(선택, 예: 합성섬유 갑피 / 360도 회전)"
+            className="ol-input md:col-span-3"
+            value={hsMaterial}
+            onChange={e => setHsMaterial(e.target.value)}
+          />
+          <div className="flex gap-1.5 md:col-span-2">
+            <button
+              type="button"
+              className="ol-button flex-1 justify-center"
+              disabled={hsBusy || !hsQuery.trim()}
+              onClick={() => void runHsSearch(false)}
+            >
+              <Search size={15} />검색
+            </button>
+            <button
+              type="button"
+              className="ol-primary flex-1 justify-center"
+              disabled={hsBusy || !hsQuery.trim()}
+              onClick={() => void runHsSearch(true)}
+            >
+              <Sparkles size={15} />AI 추천
+            </button>
+          </div>
+        </div>
+
+        {hsSuggestions.length > 0 && (
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {hsSuggestions.map(item => (
+              <article
+                key={`${item.hsCode}-${item.source}`}
+                className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 text-sm flex flex-col gap-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-base text-indigo-700">{item.hsCode}</strong>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-slate-600 border border-slate-200">
+                    {item.source === 'GEMINI_AI_ASSIST'
+                      ? 'AI 보조추천'
+                      : item.source === 'CUSTOMS_OPEN_API'
+                        ? '관세청 API'
+                        : '표준 HSK'}{' '}
+                    · {item.defaultUnit}
+                  </span>
+                </div>
+                <p className="font-semibold text-slate-900">{item.nameKo}</p>
+                <p className="text-xs text-slate-500">{item.nameEn}</p>
+                {item.reasoning && (
+                  <p className="rounded bg-indigo-50 p-2 text-xs text-indigo-900">{item.reasoning}</p>
+                )}
+                <p className="rounded bg-white p-2 text-xs text-slate-600 border border-slate-100">
+                  확인사항: {item.checkPoint}
+                </p>
+                <div className="mt-auto flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    className="ol-primary flex-1 justify-center text-xs"
+                    onClick={() =>
+                      addItemToBundle({
+                        description: item.nameEn.split('(')[0].trim() || item.nameKo,
+                        hsCode: item.hsCode,
+                        unit: item.defaultUnit,
+                        unitPrice: 0,
+                      })
+                    }
+                  >
+                    <Plus size={14} />수출 품목에 선택 반영
+                  </button>
+                  <a
+                    href={item.clipUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ol-button text-xs"
+                  >
+                    CLIP 확인<ExternalLink size={13} />
+                  </a>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 5. EXPORT DOCUMENT EDITOR & A4 PDF / EXCEL GENERATOR */}
+      <section className="ol-card space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+          <div className="flex-1 min-w-60">
+            <label className="ol-label">
+              미확정 수출서류 관리 제목 (내부 식별용)
+              <input
+                type="text"
+                className="ol-input"
+                placeholder="예: 2026-12 홍콩 바이어 스킨부스터 초도 견적"
+                value={draftTitle}
+                onChange={e => setDraftTitle(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs font-semibold">
+            <span className="rounded-lg bg-emerald-50 px-3 py-2 text-emerald-800">
+              총 청구액: {bundle.terms.currency}{' '}
+              {grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+            </span>
+            <span
+              className={`rounded-lg px-3 py-2 ${
+                totalNw <= totalGw ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'
+              }`}
+            >
+              중량검증(N.W.≤G.W.): {totalNw <= totalGw ? 'PASS' : '확인필요'}
+            </span>
+            <span
+              className={`rounded-lg px-3 py-2 ${
+                missingHsCount === 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'
+              }`}
+            >
+              HS Code: {missingHsCount === 0 ? 'PASS' : `누락 ${missingHsCount}건`}
+            </span>
+          </div>
+        </div>
+
+        {/* Parties & Terms */}
+        <div className="grid gap-4 lg:grid-cols-3">
+          <fieldset className="rounded-xl border border-slate-200 p-4 space-y-2.5">
+            <legend className="px-2 text-sm font-bold text-slate-900">1. 수출자 (Shipper / Exporter)</legend>
+            <label className="ol-label">
+              영문 회사명
+              <input
+                className="ol-input"
+                value={bundle.shipper.companyName}
+                onChange={e =>
+                  setBundle(p => ({ ...p, shipper: { ...p.shipper, companyName: e.target.value } }))
+                }
+              />
+            </label>
+            <label className="ol-label">
+              영문 주소 1
+              <input
+                className="ol-input"
+                value={bundle.shipper.addressLine1}
+                onChange={e =>
+                  setBundle(p => ({ ...p, shipper: { ...p.shipper, addressLine1: e.target.value } }))
+                }
+              />
+            </label>
+            <label className="ol-label">
+              영문 주소 2
+              <input
+                className="ol-input"
+                value={bundle.shipper.addressLine2}
+                onChange={e =>
+                  setBundle(p => ({ ...p, shipper: { ...p.shipper, addressLine2: e.target.value } }))
+                }
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="ol-label">
+                서명권자 성명
+                <input
+                  className="ol-input"
+                  value={bundle.shipper.signerName || ''}
+                  onChange={e =>
+                    setBundle(p => ({ ...p, shipper: { ...p.shipper, signerName: e.target.value } }))
+                  }
+                />
+              </label>
+              <label className="ol-label">
+                직책 (Title)
+                <input
+                  className="ol-input"
+                  value={bundle.shipper.signerTitle || ''}
+                  onChange={e =>
+                    setBundle(p => ({ ...p, shipper: { ...p.shipper, signerTitle: e.target.value } }))
+                  }
+                />
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset className="rounded-xl border border-slate-200 p-4 space-y-2.5">
+            <legend className="px-2 text-sm font-bold text-slate-900">2. 수입자 (Consignee / Buyer)</legend>
+            {erpPartners.length > 0 && (
+              <label className="ol-label">
+                ERP 등록 거래처에서 자동 채우기
+                <select
+                  className="ol-input"
+                  defaultValue=""
+                  onChange={e => applyErpPartner(e.target.value)}
+                >
+                  <option value="">거래처 선택 (선택사항)</option>
+                  {erpPartners.map(pt => (
+                    <option key={pt.id} value={pt.id}>
+                      [{pt.country}] {pt.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="ol-label">
+              바이어 회사명
+              <input
+                className="ol-input"
+                value={bundle.consignee.companyName}
+                onChange={e =>
+                  setBundle(p => ({
+                    ...p,
+                    consignee: { ...p.consignee, companyName: e.target.value },
+                  }))
+                }
+              />
+            </label>
+            <label className="ol-label">
+              바이어 주소 1
+              <input
+                className="ol-input"
+                value={bundle.consignee.addressLine1}
+                onChange={e =>
+                  setBundle(p => ({
+                    ...p,
+                    consignee: { ...p.consignee, addressLine1: e.target.value },
+                  }))
+                }
+              />
+            </label>
+            <label className="ol-label">
+              바이어 주소 2 · 연락처
+              <input
+                className="ol-input"
+                value={bundle.consignee.addressLine2}
+                onChange={e =>
+                  setBundle(p => ({
+                    ...p,
+                    consignee: { ...p.consignee, addressLine2: e.target.value },
+                  }))
+                }
+              />
+            </label>
+          </fieldset>
+
+          <fieldset className="rounded-xl border border-slate-200 p-4 space-y-2.5">
+            <legend className="px-2 text-sm font-bold text-slate-900">
+              3. 문서번호 · 무역조건 · 외화계좌
+            </legend>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="ol-label">
+                CI / PL 문서번호
+                <input
+                  className="ol-input"
+                  value={bundle.terms.invoiceNo}
+                  onChange={e =>
+                    setBundle(p => ({
+                      ...p,
+                      terms: {
+                        ...p.terms,
+                        invoiceNo: e.target.value,
+                        proformaNo: `PI_${e.target.value}`,
+                        offerNo: `OF_${e.target.value}`,
+                      },
+                    }))
+                  }
+                />
+              </label>
+              <label className="ol-label">
+                발행일
+                <input
+                  type="date"
+                  className="ol-input"
+                  value={bundle.terms.invoiceDate}
+                  onChange={e =>
+                    setBundle(p => ({
+                      ...p,
+                      terms: {
+                        ...p.terms,
+                        invoiceDate: e.target.value,
+                        proformaDate: e.target.value,
+                        offerDate: e.target.value,
+                      },
+                    }))
+                  }
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="ol-label">
+                통화
+                <select
+                  className="ol-input"
+                  value={bundle.terms.currency}
+                  onChange={e =>
+                    setBundle(p => ({ ...p, terms: { ...p.terms, currency: e.target.value } }))
+                  }
+                >
+                  {['USD', 'EUR', 'KRW', 'JPY', 'CNY', 'HKD'].map(c => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="ol-label">
+                도착지 (Destination)
+                <input
+                  className="ol-input"
+                  value={bundle.terms.finalDestination}
+                  onChange={e =>
+                    setBundle(p => ({
+                      ...p,
+                      terms: { ...p.terms, finalDestination: e.target.value },
+                    }))
+                  }
+                />
+              </label>
+            </div>
+            <label className="ol-label">
+              인도조건 · 결제조건
+              <input
+                className="ol-input"
+                value={bundle.terms.deliveryTerm}
+                onChange={e =>
+                  setBundle(p => ({ ...p, terms: { ...p.terms, deliveryTerm: e.target.value } }))
+                }
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="ol-label">
+                은행명 · SWIFT
+                <input
+                  className="ol-input"
+                  placeholder="IBK / IBKOKRSEXXX"
+                  value={`${bundle.bank.bankName}${bundle.bank.swiftCode ? ` / ${bundle.bank.swiftCode}` : ''}`}
+                  onChange={e => {
+                    const [bName = '', swift = ''] = e.target.value.split('/').map(s => s.trim());
+                    setBundle(p => ({
+                      ...p,
+                      bank: { ...p.bank, bankName: bName, swiftCode: swift },
+                    }));
+                  }}
+                />
+              </label>
+              <label className="ol-label">
+                계좌번호
+                <input
+                  className="ol-input"
+                  value={bundle.bank.accountNo}
+                  onChange={e =>
+                    setBundle(p => ({ ...p, bank: { ...p.bank, accountNo: e.target.value } }))
+                  }
+                />
+              </label>
+            </div>
+          </fieldset>
+        </div>
+
+        {/* Line Items Table */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h4 className="font-bold text-slate-900">4. 수출 품목 내역 (Offer · PI · CI 공통 연동)</h4>
+            <button
+              type="button"
+              className="ol-button"
+              onClick={() =>
+                setBundle(p => ({
+                  ...p,
+                  items: [
+                    ...p.items,
+                    {
+                      itemType: 'Goods',
+                      description: '',
+                      hsCode: '',
+                      unit: 'EA',
+                      quantity: 1,
+                      unitPrice: 0,
+                      shippingMarks: 'N/M',
+                      notes: '',
+                    },
+                  ],
+                }))
+              }
+            >
+              <Plus size={15} />품목 행 추가
+            </button>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full min-w-[760px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs font-semibold text-slate-600">
+                <tr>
+                  <th className="p-2.5 w-28">구분</th>
+                  <th className="p-2.5">영문 품목명 (Description)</th>
+                  <th className="p-2.5 w-36">HS Code (10자리)</th>
+                  <th className="p-2.5 w-20">단위</th>
+                  <th className="p-2.5 w-24">수량</th>
+                  <th className="p-2.5 w-28">단가</th>
+                  <th className="p-2.5 w-28">금액</th>
+                  <th className="p-2.5 w-14">삭제</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {bundle.items.map((row, idx) => {
+                  const rowAmt = (Number(row.quantity) || 0) * (Number(row.unitPrice) || 0);
+                  return (
+                    <tr key={idx}>
+                      <td className="p-2">
+                        <select
+                          aria-label={`품목 ${idx + 1} 구분`}
+                          className="ol-input"
+                          value={row.itemType}
+                          onChange={e =>
+                            setBundle(p => ({
+                              ...p,
+                              items: p.items.map((r, i) =>
+                                i === idx
+                                  ? { ...r, itemType: e.target.value as 'Goods' | 'Shipping' | 'Other' }
+                                  : r,
+                              ),
+                            }))
+                          }
+                        >
+                          <option value="Goods">Goods</option>
+                          <option value="Shipping">Shipping</option>
+                          <option value="Other">Other</option>
+                        </select>
+                      </td>
+                      <td className="p-2">
+                        <input
+                          aria-label={`품목 ${idx + 1} 품명`}
+                          className="ol-input"
+                          placeholder="영문 상품명 입력"
+                          value={row.description}
+                          onChange={e =>
+                            setBundle(p => ({
+                              ...p,
+                              items: p.items.map((r, i) =>
+                                i === idx ? { ...r, description: e.target.value } : r,
+                              ),
+                            }))
+                          }
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          aria-label={`품목 ${idx + 1} HS Code`}
+                          className="ol-input font-mono text-xs"
+                          placeholder="3304.99.9000"
+                          value={row.hsCode}
+                          onChange={e =>
+                            setBundle(p => ({
+                              ...p,
+                              items: p.items.map((r, i) =>
+                                i === idx ? { ...r, hsCode: e.target.value } : r,
+                              ),
+                            }))
+                          }
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          aria-label={`품목 ${idx + 1} 단위`}
+                          className="ol-input"
+                          value={row.unit}
+                          onChange={e =>
+                            setBundle(p => ({
+                              ...p,
+                              items: p.items.map((r, i) =>
+                                i === idx ? { ...r, unit: e.target.value } : r,
+                              ),
+                            }))
+                          }
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          aria-label={`품목 ${idx + 1} 수량`}
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          className="ol-input"
+                          value={row.quantity}
+                          onChange={e =>
+                            setBundle(p => ({
+                              ...p,
+                              items: p.items.map((r, i) =>
+                                i === idx ? { ...r, quantity: Number(e.target.value) || 0 } : r,
+                              ),
+                            }))
+                          }
+                        />
+                      </td>
+                      <td className="p-2">
+                        <input
+                          aria-label={`품목 ${idx + 1} 단가`}
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          className="ol-input"
+                          value={row.unitPrice}
+                          onChange={e =>
+                            setBundle(p => ({
+                              ...p,
+                              items: p.items.map((r, i) =>
+                                i === idx ? { ...r, unitPrice: Number(e.target.value) || 0 } : r,
+                              ),
+                            }))
+                          }
+                        />
+                      </td>
+                      <td className="p-2 font-semibold whitespace-nowrap">
+                        {rowAmt.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                      </td>
+                      <td className="p-2">
+                        <button
+                          type="button"
+                          className="ol-button text-red-700"
+                          disabled={bundle.items.length <= 1}
+                          onClick={() =>
+                            setBundle(p => ({ ...p, items: p.items.filter((_, i) => i !== idx) }))
+                          }
+                          aria-label={`품목 ${idx + 1} 삭제`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Packing Plan Table */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <h4 className="font-bold text-slate-900">
+              5. 패킹 리스트 박스·중량·부피 계획 (총 {totalGw.toFixed(1)} kg · {totalCbm.toFixed(4)} CBM)
+            </h4>
+            <button
+              type="button"
+              className="ol-button"
+              onClick={() =>
+                setBundle(p => ({
+                  ...p,
+                  packing: [
+                    ...p.packing,
+                    {
+                      cartonMarks: String(p.packing.length + 1),
+                      presetName: 'Export Carton',
+                      description: 'Export Carton',
+                      hsCode: '',
+                      cartons: 1,
+                      unitNetWeightKg: 5,
+                      unitGrossWeightKg: 6,
+                      lengthCm: 40,
+                      widthCm: 35,
+                      heightCm: 30,
+                    },
+                  ],
+                }))
+              }
+            >
+              <Plus size={15} />박스 행 추가
+            </button>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <table className="w-full min-w-[780px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs font-semibold text-slate-600">
+                <tr>
+                  <th className="p-2.5 w-20">C/No.</th>
+                  <th className="p-2.5">포장 품명</th>
+                  <th className="p-2.5 w-32">HS Code</th>
+                  <th className="p-2.5 w-20">박스수</th>
+                  <th className="p-2.5 w-24">단위 N.W.</th>
+                  <th className="p-2.5 w-24">단위 G.W.</th>
+                  <th className="p-2.5 w-48">L × W × H (cm)</th>
+                  <th className="p-2.5 w-14">삭제</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {bundle.packing.map((pk, idx) => (
+                  <tr key={idx}>
+                    <td className="p-2">
+                      <input
+                        className="ol-input"
+                        value={pk.cartonMarks}
+                        onChange={e =>
+                          setBundle(p => ({
+                            ...p,
+                            packing: p.packing.map((r, i) =>
+                              i === idx ? { ...r, cartonMarks: e.target.value } : r,
+                            ),
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="p-2">
+                      <input
+                        className="ol-input"
+                        value={pk.description}
+                        onChange={e =>
+                          setBundle(p => ({
+                            ...p,
+                            packing: p.packing.map((r, i) =>
+                              i === idx
+                                ? { ...r, description: e.target.value, presetName: e.target.value }
+                                : r,
+                            ),
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="p-2">
+                      <input
+                        className="ol-input font-mono text-xs"
+                        value={pk.hsCode}
+                        onChange={e =>
+                          setBundle(p => ({
+                            ...p,
+                            packing: p.packing.map((r, i) =>
+                              i === idx ? { ...r, hsCode: e.target.value } : r,
+                            ),
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="p-2">
+                      <input
+                        type="number"
+                        min={1}
+                        className="ol-input"
+                        value={pk.cartons}
+                        onChange={e =>
+                          setBundle(p => ({
+                            ...p,
+                            packing: p.packing.map((r, i) =>
+                              i === idx ? { ...r, cartons: Number(e.target.value) || 0 } : r,
+                            ),
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="p-2">
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.1"
+                        className="ol-input"
+                        value={pk.unitNetWeightKg}
+                        onChange={e =>
+                          setBundle(p => ({
+                            ...p,
+                            packing: p.packing.map((r, i) =>
+                              i === idx ? { ...r, unitNetWeightKg: Number(e.target.value) || 0 } : r,
+                            ),
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="p-2">
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.1"
+                        className="ol-input"
+                        value={pk.unitGrossWeightKg}
+                        onChange={e =>
+                          setBundle(p => ({
+                            ...p,
+                            packing: p.packing.map((r, i) =>
+                              i === idx
+                                ? { ...r, unitGrossWeightKg: Number(e.target.value) || 0 }
+                                : r,
+                            ),
+                          }))
+                        }
+                      />
+                    </td>
+                    <td className="p-2">
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['lengthCm', 'widthCm', 'heightCm'] as const).map(dim => (
+                          <input
+                            key={dim}
+                            type="number"
+                            min={0}
+                            className="ol-input px-1.5 text-center"
+                            value={pk[dim]}
+                            onChange={e =>
+                              setBundle(p => ({
+                                ...p,
+                                packing: p.packing.map((r, i) =>
+                                  i === idx ? { ...r, [dim]: Number(e.target.value) || 0 } : r,
+                                ),
+                              }))
+                            }
+                          />
+                        ))}
+                      </div>
+                    </td>
+                    <td className="p-2">
+                      <button
+                        type="button"
+                        className="ol-button text-red-700"
+                        disabled={bundle.packing.length <= 1}
+                        onClick={() =>
+                          setBundle(p => ({
+                            ...p,
+                            packing: p.packing.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        aria-label={`패킹 ${idx + 1} 삭제`}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        {/* Output & Save Action Bar */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
+          <button
+            type="button"
+            className="ol-primary"
+            disabled={busy}
+            onClick={() => void handleSaveDraft()}
+          >
+            <CheckCircle2 size={16} />미확정 수출서류 저장
+          </button>
+          <button
+            type="button"
+            className="ol-primary"
+            disabled={busy}
+            onClick={() => void handleDownloadPdf('CI')}
+          >
+            <Download size={16} />Commercial Invoice (A4 PDF)
+          </button>
+          <button
+            type="button"
+            className="ol-primary"
+            disabled={busy}
+            onClick={() => void handleDownloadPdf('PL')}
+          >
+            <Download size={16} />Packing List (A4 PDF)
+          </button>
+          <button
+            type="button"
+            className="ol-button"
+            disabled={busy}
+            onClick={() => void handleDownloadPdf('PI')}
+          >
+            <FileText size={16} />Proforma Invoice (PDF)
+          </button>
+          <button
+            type="button"
+            className="ol-button"
+            disabled={busy}
+            onClick={() => void handleDownloadPdf('OFFER')}
+          >
+            <FileText size={16} />Offer Sheet (PDF)
+          </button>
+          <button
+            type="button"
+            className="ol-button"
+            disabled={busy}
+            onClick={() => void handleDownloadPdf('ALL')}
+          >
+            <Download size={16} />4종 통합 세트 (A4 PDF)
+          </button>
+          <button
+            type="button"
+            className="ol-button"
+            disabled={busy}
+            onClick={() => void handleDownloadXlsx()}
+          >
+            <FileSpreadsheet size={16} />7시트 Excel (.xlsx) 다운로드
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}

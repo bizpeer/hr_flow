@@ -1,0 +1,16 @@
+{
+  "functions": [
+    {
+      "source": ".",
+      "codebase": "export-docs",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "dist",
+        "tests",
+        "firebase-debug.log",
+        "firebase-debug.*.log"
+      ]
+    }
+  ]
+}

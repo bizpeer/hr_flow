@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HR Flow · 수출서류(CI·PL·PI·Offer) 자동화 스튜디오</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">EX</span>
+        <div>
+          <strong>HR FLOW · Export Docs Webservice</strong>
+          <span class="sub">HS Code 추천 · ERP 재고 연계 · 인장/서명 A4 PDF &amp; Excel 자동화</span>
+        </div>
+      </div>
+      <div class="company-box">
+        <label for="companyIdInput">회사 식별자 (companyId)</label>
+        <input id="companyIdInput" type="text" value="SGN_EXPORT_DEMO" maxlength="64" />
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-grid">
+    <nav class="tabs" role="tablist" aria-label="수출서류 자동화 단계">
+      <button type="button" role="tab" id="tab-hs" aria-selected="true" class="tab active" data-tab="panel-hs">
+        1. HS Code 조회 · ERP 재고 연계
+      </button>
+      <button type="button" role="tab" id="tab-doc" aria-selected="false" class="tab" data-tab="panel-doc">
+        2. 수출서류(CI·PL) &amp; Excel 구성
+      </button>
+      <button type="button" role="tab" id="tab-pdf" aria-selected="false" class="tab" data-tab="panel-pdf">
+        3. 인장·서명 등록 &amp; A4 PDF 출력
+      </button>
+    </nav>
+
+    <!-- PANEL 1: HS CODE & ERP INVENTORY -->
+    <section id="panel-hs" class="panel">
+      <div class="section-head">
+        <div>
+          <h2>상품명 기반 HSK 10단위 추천 및 조회</h2>
+          <p>화장품·신발·의류·무선이어폰·전자부품·가전기기·건설장비 등 국/영문 품명을 입력하면 후보 HS Code와 세번 확인 포인트를 제시합니다.</p>
+        </div>
+      </div>
+
+      <div class="search-bar">
+        <select id="hsCategorySelect" aria-label="산업군 카테고리">
+          <option value="ALL">전체 산업군</option>
+          <option value="COSMETICS">화장품·뷰티</option>
+          <option value="FOOTWEAR_APPAREL">신발·의류·잡화</option>
+          <option value="AUDIO_CONSUMER_TECH">이어폰·음향·스마트기기</option>
+          <option value="ELECTRONIC_PARTS_IT">전자부품·반도체·IT</option>
+          <option value="HOME_APPLIANCES">가전·미용기기</option>
+          <option value="MEDICAL_AESTHETIC">의료기기·소모품</option>
+          <option value="CONSTRUCTION_MACHINERY">건설장비·산업기계</option>
+        </select>
+        <input id="hsQueryInput" type="search" placeholder="예: 스킨부스터, 운동화, 면티셔츠, 블루투스 이어폰, DRAM, 냉장고, 유압굴착기..." />
+        <button id="hsSearchBtn" type="button" class="btn btn-primary">HS Code 검색</button>
+      </div>
+
+      <div class="chip-row" aria-label="빠른 검색 예시">
+        <button type="button" class="chip" data-q="기초화장품 세럼">화장품 세럼</button>
+        <button type="button" class="chip" data-q="런닝화 운동화">신발·운동화</button>
+        <button type="button" class="chip" data-q="면 티셔츠">의류·티셔츠</button>
+        <button type="button" class="chip" data-q="무선 블루투스 이어폰">무선 이어폰</button>
+        <button type="button" class="chip" data-q="메모리 반도체 DRAM">전자부품·반도체</button>
+        <button type="button" class="chip" data-q="가정용 냉장고">가전·냉장고</button>
+        <button type="button" class="chip" data-q="유압 굴착기">건설장비·굴착기</button>
+      </div>
+
+      <div id="hsResults" class="card-grid" aria-live="polite"></div>
+
+      <hr class="divider" />
+
+      <div class="section-head">
+        <div>
+          <h3>회사별 ERP 재고자산 내역 연계 HS Code 일괄 추천</h3>
+          <p>HR-Flow 재고관리 ERP의 품목 목록(품목코드·품명·규격·단위·단가)을 전달받아 회사별 수출 HS Code를 매핑하고 수출 품목에 바로 반영합니다.</p>
+        </div>
+        <button id="erpSuggestBtn" type="button" class="btn">ERP 샘플 재고품목 HS 자동추천 실행</button>
+      </div>
+      <div id="erpRecommendTableWrap" class="table-wrap"></div>
+    </section>
+
+    <!-- PANEL 2: EXPORT DOCUMENT & EXCEL IO -->
+    <section id="panel-doc" class="panel" hidden>
+      <div class="section-head">
+        <div>
+          <h2>수출서류 통합 데이터 및 Excel 양방향 구성</h2>
+          <p>기존 <code>XTO_Export_자동화_ver1.1.xlsx</code> 파일을 업로드해 자동 반영하거나, 아래에서 수정 후 7개 시트 Excel로 다시 내려받을 수 있습니다.</p>
+        </div>
+        <div class="inline-actions">
+          <label class="btn" for="xlsxUploadInput">Excel(.xlsx) 불러오기</label>
+          <input id="xlsxUploadInput" type="file" accept=".xlsx" hidden />
+        </div>
+      </div>
+
+      <div id="checkBadges" class="badge-bar" aria-live="polite"></div>
+
+      <div class="form-grid-3">
+        <fieldset class="box">
+          <legend>수출자 (Shipper / Exporter)</legend>
+          <label>회사명<input id="shipperName" type="text" value="XTO Inc." /></label>
+          <label>주소 1<input id="shipperAddr1" type="text" value="#A-2306, Hicks U-Tower, 184, Jungbu-daero" /></label>
+          <label>주소 2<input id="shipperAddr2" type="text" value="Yongin-si, Gyeonggi-do, Republic of Korea" /></label>
+          <label>연락처<input id="shipperTel" type="text" value="Tel) +82-70-5088-0630" /></label>
+          <label>서명권자 성명<input id="signerName" type="text" value="Danny (D.S.) Ahn" /></label>
+          <label>서명권자 직책<input id="signerTitle" type="text" value="CEO of XTO Inc." /></label>
+        </fieldset>
+
+        <fieldset class="box">
+          <legend>수입자 (Consignee / Buyer)</legend>
+          <label>바이어 회사명<input id="consigneeName" type="text" value="Cos Therapy Limited" /></label>
+          <label>주소 1<input id="consigneeAddr1" type="text" value="Suite 802, 8/F., Chinachem Century Tower" /></label>
+          <label>주소 2<input id="consigneeAddr2" type="text" value="178 Gloucester Road, Wanchai, Hong Kong" /></label>
+          <label>연락처<input id="consigneeTel" type="text" value="Tel) +(852) 2882 6070" /></label>
+          <label>최종 도착지<input id="finalDest" type="text" value="Hong Kong" /></label>
+          <label>Buyer P.O. No.<input id="buyerPoNo" type="text" value="PO-HK-2026-1204" /></label>
+        </fieldset>
+
+        <fieldset class="box">
+          <legend>문서번호 · 무역조건 · 송금계좌</legend>
+          <label>CI / PL 번호<input id="invoiceNo" type="text" value="XTO_20261200001" /></label>
+          <label>발행일<input id="invoiceDate" type="date" value="2026-12-04" /></label>
+          <label>통화 / 인도조건<input id="deliveryTerm" type="text" value="FOB Incheon, Korea" /></label>
+          <label>결제조건<input id="paymentTerm" type="text" value="US Dollar T/T in Advance" /></label>
+          <label>송금은행 / SWIFT<input id="bankSwift" type="text" value="IBK / IBKOKRSEXXX" /></label>
+          <label>외화 계좌번호<input id="bankAccount" type="text" value="389-132212-56-00018" /></label>
+        </fieldset>
+      </div>
+
+      <div class="section-head" style="margin-top:18px;">
+        <h3>수출 품목 내역 (Order Line Items — CI / PI / Offer 연동)</h3>
+        <button id="addLineBtn" type="button" class="btn">+ 품목 행 추가</button>
+      </div>
+      <div class="table-wrap">
+        <table id="itemsTable">
+          <thead>
+            <tr>
+              <th>구분</th>
+              <th>품목명 (Description)</th>
+              <th>HS Code (10자리)</th>
+              <th>단위</th>
+              <th>수량</th>
+              <th>단가(USD)</th>
+              <th>금액(USD)</th>
+              <th>삭제</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="section-head" style="margin-top:18px;">
+        <h3>패킹 계획 (Packing Plan — PL 중량·CBM 자동계산)</h3>
+        <button id="addPackBtn" type="button" class="btn">+ 박스 행 추가</button>
+      </div>
+      <div class="table-wrap">
+        <table id="packTable">
+          <thead>
+            <tr>
+              <th>C/No.</th>
+              <th>포장 품명</th>
+              <th>HS Code</th>
+              <th>박스수</th>
+              <th>단위 N.W.(kg)</th>
+              <th>단위 G.W.(kg)</th>
+              <th>가로×세로×높이(cm)</th>
+              <th>총 G.W. / CBM</th>
+              <th>삭제</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- PANEL 3: STAMP & SIGNATURE + PDF/EXCEL OUTPUT -->
+    <section id="panel-pdf" class="panel" hidden>
+      <div class="section-head">
+        <div>
+          <h2>인장(Stamp) · 서명(Signature) 등록 및 A4 PDF / Excel 자동 출력</h2>
+          <p>등록된 회사 직인과 서명 이미지를 mm 실제 크기(<code>PrintScaling: None</code>)로 날인하여 A4 수출서류 PDF와 7시트 Excel을 즉시 생성합니다.</p>
+        </div>
+        <button id="genSampleStampBtn" type="button" class="btn">테스트용 샘플 인장·서명 자동 생성</button>
+      </div>
+
+      <div class="form-grid-2">
+        <div class="box">
+          <h3>회사 직인 / 스탬프 (Company Stamp)</h3>
+          <input id="sealFileInput" type="file" accept="image/png,image/jpeg" />
+          <div class="dim-row">
+            <label>가로(mm)<input id="sealWidthMm" type="number" min="5" max="60" value="24" /></label>
+            <label>세로(mm)<input id="sealHeightMm" type="number" min="5" max="60" value="24" /></label>
+          </div>
+          <div id="sealPreview" class="img-preview">미등록</div>
+        </div>
+
+        <div class="box">
+          <h3>서명권자 사인 (Authorized Signature)</h3>
+          <input id="sigFileInput" type="file" accept="image/png,image/jpeg" />
+          <div class="dim-row">
+            <label>가로(mm)<input id="sigWidthMm" type="number" min="5" max="60" value="42" /></label>
+            <label>세로(mm)<input id="sigHeightMm" type="number" min="5" max="60" value="16" /></label>
+          </div>
+          <div id="sigPreview" class="img-preview">미등록</div>
+        </div>
+      </div>
+
+      <div style="margin-top: 14px;">
+        <button id="saveBrandingBtn" type="button" class="btn btn-primary">인장·서명 서버 등록 저장</button>
+        <span id="brandingStatus" class="status-msg" role="status"></span>
+      </div>
+
+      <hr class="divider" />
+
+      <h3>A4 수출서류 PDF 및 통합 Excel 다운로드</h3>
+      <div class="output-grid">
+        <button type="button" class="btn btn-primary doc-dl" data-doc="CI">Commercial Invoice (A4 PDF)</button>
+        <button type="button" class="btn btn-primary doc-dl" data-doc="PL">Packing List (A4 PDF)</button>
+        <button type="button" class="btn doc-dl" data-doc="PI">Proforma Invoice (A4 PDF)</button>
+        <button type="button" class="btn doc-dl" data-doc="OFFER">Offer Sheet (A4 PDF)</button>
+        <button type="button" class="btn btn-accent doc-dl" data-doc="ALL">4종 통합 세트 (Offer+PI+CI+PL A4 PDF)</button>
+        <button id="downloadXlsxBtn" type="button" class="btn">7시트 자동화 Excel (.xlsx) 다운로드</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

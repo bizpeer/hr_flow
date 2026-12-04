@@ -1,8 +1,8 @@
 import { PageTitle } from '../components/ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
-import { FileText, Plus, Settings, Download, History, CheckCircle, Send, RefreshCw, X, Users, ArrowUp, ArrowDown } from 'lucide-react';
+import { FileText, Plus, Settings, Download, History, CheckCircle, Send, RefreshCw, X, Users, ArrowUp, ArrowDown, Globe } from 'lucide-react';
 import { auth } from '../firebase';
 import { useAuthStore } from '../store/authStore';
 import type { UserData } from '../store/authStore';
@@ -40,6 +40,8 @@ function recentDocumentRange(): LetterDateRange {
   return { startDate: start.toISOString().slice(0, 10), endDate };
 }
 
+const ExportDocsPanel = lazy(() => import('../components/ExportDocsPanel').then(m => ({ default: m.ExportDocsPanel })));
+
 type TemplateImageKey = 'logoData' | 'sealData';
 export function OfficialLetters() {
   const navigate = useNavigate();
@@ -59,7 +61,7 @@ export function OfficialLetters() {
   scopeRef.current = scope;
   const liveRef = useRef(true);
   const listRequestRef = useRef(0);
-  const [tab, setTab] = useState<'documents' | 'settings'>('documents');
+  const [tab, setTab] = useState<'documents' | 'settings' | 'export'>('documents');
   const [letters, setLetters] = useState<LetterSummary[]>([]);
   const [initialRange] = useState(recentDocumentRange);
   const [draftRange, setDraftRange] = useState<LetterDateRange>(initialRange);
@@ -434,14 +436,21 @@ export function OfficialLetters() {
   };
   const hasUnavailableApprover = approverIds.some(uid => !candidates.some(candidate => candidate.uid === uid));
 
+  function openExportTab() {
+    if (!confirmLeaveSettings()) return;
+    if (dirty && !window.confirm('저장하지 않은 입력을 닫고 미확정 수출서류 화면으로 이동할까요?')) return;
+    setEditing(false); setDirty(false); setError(''); setNotice(''); setTab('export');
+  }
+
   return <div className="official-letters-screen documents-screen">
     <header className="documents-page-head">
       <div><PageTitle className="wf-title">서류 발급</PageTitle>
-        <p className="text-slate-500 mt-2 text-sm">공문·재직증명서·경력증명서를 작성·결재하고, 승인된 PDF를 다운로드해 외부에서 인쇄합니다.</p></div>
-      <div className="documents-create-actions">{(Object.keys(documentLabels) as DocumentType[]).map(type => <button key={type} className={type === 'OFFICIAL' ? 'ol-primary' : 'ol-button'} disabled={busy} onClick={() => begin(type)}><Plus size={17} />{documentLabels[type]} 작성</button>)}</div>
+        <p className="text-slate-500 mt-2 text-sm">공문·재직증명서·경력증명서 및 미확정 수출서류(CI·PL·PI·Offer)를 작성하고 PDF로 출력합니다.</p></div>
+      <div className="documents-create-actions">{(Object.keys(documentLabels) as DocumentType[]).map(type => <button key={type} className={type === 'OFFICIAL' ? 'ol-primary' : 'ol-button'} disabled={busy} onClick={() => begin(type)}><Plus size={17} />{documentLabels[type]} 작성</button>)}<button type="button" className="ol-button" disabled={busy} onClick={openExportTab}><Globe size={17} />미확정 수출서류 작성</button></div>
     </header>
     <div className="documents-tabs" aria-label="서류 관리 메뉴">
       <button aria-pressed={tab === 'documents'} className={tab === 'documents' ? 'ol-primary' : 'ol-button'} disabled={busy} onClick={() => { if (confirmLeaveSettings()) setTab('documents'); }}><FileText size={16} />서류함</button>
+      <button type="button" aria-pressed={tab === 'export'} className={tab === 'export' ? 'ol-primary' : 'ol-button'} disabled={busy} onClick={openExportTab}><Globe size={16} />미확정 수출서류 (CI·PL)</button>
       {isAdmin && <button aria-pressed={tab === 'settings'} className={tab === 'settings' ? 'ol-primary' : 'ol-button'} disabled={busy} onClick={() => setTab('settings')}><Settings size={16} />회사 서류 템플릿</button>}
       <button className="ol-button documents-refresh" disabled={busy} onClick={() => { if (dirty && !window.confirm('저장하지 않은 입력을 닫고 새로고침할까요?')) return; void run(async () => { await reloadSelected(); setNotice('최신 내용을 불러왔습니다.'); }); }}><RefreshCw size={16} />새로고침</button>
       {busy && <span role="status" className="text-sm self-center text-indigo-600">처리 중…</span>}
@@ -492,7 +501,7 @@ export function OfficialLetters() {
       </fieldset>
       <div className="documents-settings-save flex flex-wrap gap-2"><button className="ol-primary" disabled={busy || Object.values(imageErrors).some(Boolean)}>템플릿 저장</button><button type="button" className="ol-button" disabled={busy || !settingsDirty} onClick={() => { confirmLeaveSettings(); }}>저장 전 변경 취소</button></div>
       </fieldset>
-    </form></> : <>
+    </form></> : tab === 'export' ? <Suspense fallback={<p role="status" className="ol-card p-6 text-sm text-slate-500">미확정 수출서류 워크스페이스를 불러오고 있습니다…</p>}><ExportDocsPanel companyId={userData.companyId} companyName={branding.companyNameEn || branding.companyName || companyNameRef.current} /></Suspense> : <>
       <section className="ol-card documents-list">
         <div className="documents-list-head"><h2 className="font-bold text-lg">{isAdmin ? '회사 전체 서류' : '내 서류와 결재 서류'} <span className="text-slate-400">{letters.length}</span></h2>
           <div className="documents-list-tools"><select aria-label="서류 종류 필터" className="ol-input max-w-48" value={typeFilter} onChange={event => setTypeFilter(event.target.value as DocumentType | 'ALL')}><option value="ALL">모든 서류</option>{(Object.keys(documentLabels) as DocumentType[]).map(type => <option key={type} value={type}>{documentLabels[type]}</option>)}</select><input aria-label="서류 검색" placeholder="문서번호, 제목, 대상자, 작성자 검색" className="ol-input max-w-sm" value={search} onChange={e => setSearch(e.target.value)} /></div></div>
