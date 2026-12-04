@@ -123,7 +123,7 @@ export async function parseXtoWorkbook(
   const master = sheetByName.get('00_MASTER_DB') ?? new Map<string, string>();
   const input = sheetByName.get('01_DATA_INPUT');
   if (!input) {
-    throw new Error('[01_DATA_INPUT] 시트를 찾을 수 없습니다. XTO 수출 자동화 양식인지 확인해 주세요.');
+    throw new Error('[01_DATA_INPUT] 시트를 찾을 수 없습니다. 표준 수출 자동화 양식인지 확인해 주세요.');
   }
 
   const getIn = (ref: string) => (input.get(ref) ?? '').trim();

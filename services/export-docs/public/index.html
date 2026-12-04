@@ -84,16 +84,12 @@
       <div id="erpRecommendTableWrap" class="table-wrap"></div>
     </section>
 
-    <!-- PANEL 2: EXPORT DOCUMENT & EXCEL IO -->
+    <!-- PANEL 2: EXPORT DOCUMENT & EXCEL EXPORT -->
     <section id="panel-doc" class="panel" hidden>
       <div class="section-head">
         <div>
-          <h2>수출서류 통합 데이터 및 Excel 양방향 구성</h2>
-          <p>기존 <code>XTO_Export_자동화_ver1.1.xlsx</code> 파일을 업로드해 자동 반영하거나, 아래에서 수정 후 7개 시트 Excel로 다시 내려받을 수 있습니다.</p>
-        </div>
-        <div class="inline-actions">
-          <label class="btn" for="xlsxUploadInput">Excel(.xlsx) 불러오기</label>
-          <input id="xlsxUploadInput" type="file" accept=".xlsx" hidden />
+          <h2>수출서류 통합 데이터 및 7시트 Excel 출력</h2>
+          <p>아래 수출서류 데이터를 입력·수정한 뒤 7개 시트 Excel(.xlsx) 또는 A4 세로 PDF(Offer · PI · CI · PL)로 내려받을 수 있습니다.</p>
         </div>
       </div>
 
@@ -102,32 +98,32 @@
       <div class="form-grid-3">
         <fieldset class="box">
           <legend>수출자 (Shipper / Exporter)</legend>
-          <label>회사명<input id="shipperName" type="text" value="XTO Inc." /></label>
-          <label>주소 1<input id="shipperAddr1" type="text" value="#A-2306, Hicks U-Tower, 184, Jungbu-daero" /></label>
-          <label>주소 2<input id="shipperAddr2" type="text" value="Yongin-si, Gyeonggi-do, Republic of Korea" /></label>
-          <label>연락처<input id="shipperTel" type="text" value="Tel) +82-70-5088-0630" /></label>
-          <label>서명권자 성명<input id="signerName" type="text" value="Danny (D.S.) Ahn" /></label>
-          <label>서명권자 직책<input id="signerTitle" type="text" value="CEO of XTO Inc." /></label>
+          <label>회사명<input id="shipperName" type="text" value="Sample Export Co., Ltd." /></label>
+          <label>주소 1<input id="shipperAddr1" type="text" value="123 Teheran-ro, Gangnam-gu" /></label>
+          <label>주소 2<input id="shipperAddr2" type="text" value="Seoul, Republic of Korea" /></label>
+          <label>연락처<input id="shipperTel" type="text" value="Tel) +82-2-0000-0000" /></label>
+          <label>서명권자 성명<input id="signerName" type="text" value="Hong Gildong" /></label>
+          <label>서명권자 직책<input id="signerTitle" type="text" value="CEO" /></label>
         </fieldset>
 
         <fieldset class="box">
           <legend>수입자 (Consignee / Buyer)</legend>
-          <label>바이어 회사명<input id="consigneeName" type="text" value="Cos Therapy Limited" /></label>
-          <label>주소 1<input id="consigneeAddr1" type="text" value="Suite 802, 8/F., Chinachem Century Tower" /></label>
-          <label>주소 2<input id="consigneeAddr2" type="text" value="178 Gloucester Road, Wanchai, Hong Kong" /></label>
-          <label>연락처<input id="consigneeTel" type="text" value="Tel) +(852) 2882 6070" /></label>
+          <label>바이어 회사명<input id="consigneeName" type="text" value="Global Buyer Trading Ltd." /></label>
+          <label>주소 1<input id="consigneeAddr1" type="text" value="100 Harbour Road, Suite 1200" /></label>
+          <label>주소 2<input id="consigneeAddr2" type="text" value="Hong Kong" /></label>
+          <label>연락처<input id="consigneeTel" type="text" value="Tel) +852-0000-0000" /></label>
           <label>최종 도착지<input id="finalDest" type="text" value="Hong Kong" /></label>
-          <label>Buyer P.O. No.<input id="buyerPoNo" type="text" value="PO-HK-2026-1204" /></label>
+          <label>Buyer P.O. No.<input id="buyerPoNo" type="text" value="PO-2026-1204" /></label>
         </fieldset>
 
         <fieldset class="box">
           <legend>문서번호 · 무역조건 · 송금계좌</legend>
-          <label>CI / PL 번호<input id="invoiceNo" type="text" value="XTO_20261200001" /></label>
+          <label>CI / PL 번호<input id="invoiceNo" type="text" value="CI-202612-0001" /></label>
           <label>발행일<input id="invoiceDate" type="date" value="2026-12-04" /></label>
           <label>통화 / 인도조건<input id="deliveryTerm" type="text" value="FOB Incheon, Korea" /></label>
           <label>결제조건<input id="paymentTerm" type="text" value="US Dollar T/T in Advance" /></label>
-          <label>송금은행 / SWIFT<input id="bankSwift" type="text" value="IBK / IBKOKRSEXXX" /></label>
-          <label>외화 계좌번호<input id="bankAccount" type="text" value="389-132212-56-00018" /></label>
+          <label>송금은행 / SWIFT<input id="bankSwift" type="text" value="Sample Bank / SAMPLEKRSE" /></label>
+          <label>외화 계좌번호<input id="bankAccount" type="text" value="000-000000-00-00000" /></label>
         </fieldset>
       </div>
 

@@ -1,12 +1,12 @@
 const state = {
   items: [
-    { itemType: 'Goods', description: 'Juvelook (50mg)', hsCode: '3304.99.9000', unit: 'VIAL', quantity: 800, unitPrice: 110 },
-    { itemType: 'Goods', description: 'Lhala Solution X', hsCode: '3401.30.0000', unit: 'EA', quantity: 13, unitPrice: 25 },
-    { itemType: 'Shipping', description: 'Shipping Cost (DHL)', hsCode: '', unit: 'CTN', quantity: 3, unitPrice: 180 },
+    { itemType: 'Goods', description: 'Hyaluronic Acid Moisture Serum 50ml', hsCode: '3304.99.1000', unit: 'EA', quantity: 200, unitPrice: 18 },
+    { itemType: 'Goods', description: 'Wireless Bluetooth Earbuds (TWS)', hsCode: '8518.30.9000', unit: 'EA', quantity: 50, unitPrice: 45 },
+    { itemType: 'Shipping', description: 'Shipping Cost (Air Express)', hsCode: '', unit: 'CTN', quantity: 2, unitPrice: 180 },
   ],
   packing: [
-    { cartonMarks: '1 - 3', description: 'Juvelook', hsCode: '3304.99.9000', cartons: 3, unitNetWeightKg: 8, unitGrossWeightKg: 10, lengthCm: 44, widthCm: 40, heightCm: 38 },
-    { cartonMarks: '4', description: 'Solution', hsCode: '3401.30.0000', cartons: 1, unitNetWeightKg: 2.5, unitGrossWeightKg: 3, lengthCm: 15, widthCm: 10, heightCm: 12 },
+    { cartonMarks: '1 - 2', description: 'Moisture Serum Carton', hsCode: '3304.99.1000', cartons: 2, unitNetWeightKg: 8, unitGrossWeightKg: 10, lengthCm: 44, widthCm: 40, heightCm: 38 },
+    { cartonMarks: '3', description: 'Wireless Earbuds Carton', hsCode: '8518.30.9000', cartons: 1, unitNetWeightKg: 4, unitGrossWeightKg: 5, lengthCm: 35, widthCm: 28, heightCm: 24 },
   ],
   sealBase64: '',
   sigBase64: '',
@@ -130,7 +130,7 @@ $('erpSuggestBtn').addEventListener('click', async () => {
 });
 
 function collectBundle() {
-  const [bankName = 'IBK', swiftCode = 'IBKOKRSEXXX'] = $('bankSwift').value.split('/').map(s => s.trim());
+  const [bankName = 'Sample Bank', swiftCode = 'SAMPLEKRSE'] = $('bankSwift').value.split('/').map(s => s.trim());
   return {
     companyId: companyId(),
     shipper: {
@@ -271,45 +271,6 @@ $('addLineBtn').addEventListener('click', () => {
 
 $('addPackBtn').addEventListener('click', () => {
   state.packing.push({ cartonMarks: String(state.packing.length + 1), description: 'Export Carton', hsCode: '3304.99.1000', cartons: 1, unitNetWeightKg: 5, unitGrossWeightKg: 6, lengthCm: 40, widthCm: 35, heightCm: 30 });
-  renderTables();
-});
-
-// Upload XTO Excel
-$('xlsxUploadInput').addEventListener('change', async e => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  const buf = await file.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  const res = await fetch('/api/xlsx/parse', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ companyId: companyId(), fileBase64: btoa(bin) }),
-  });
-  const data = await res.json();
-  if (!res.ok) { alert(data.error || '파싱 실패'); return; }
-  const b = data.bundle;
-  $('shipperName').value = b.shipper.companyName;
-  $('shipperAddr1').value = b.shipper.addressLine1;
-  $('shipperAddr2').value = b.shipper.addressLine2;
-  $('shipperTel').value = b.shipper.telFax;
-  $('signerName').value = b.shipper.signerName || '';
-  $('signerTitle').value = b.shipper.signerTitle || '';
-  $('consigneeName').value = b.consignee.companyName;
-  $('consigneeAddr1').value = b.consignee.addressLine1;
-  $('consigneeAddr2').value = b.consignee.addressLine2;
-  $('consigneeTel').value = b.consignee.telFax;
-  $('finalDest').value = b.terms.finalDestination;
-  $('buyerPoNo').value = b.terms.buyerPoNo;
-  $('invoiceNo').value = b.terms.invoiceNo;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(b.terms.invoiceDate)) $('invoiceDate').value = b.terms.invoiceDate;
-  $('deliveryTerm').value = b.terms.deliveryTerm;
-  $('paymentTerm').value = b.terms.paymentTerm;
-  $('bankSwift').value = `${b.bank.bankName} / ${b.bank.swiftCode}`;
-  $('bankAccount').value = b.bank.accountNo;
-  state.items = b.items;
-  state.packing = b.packing;
   renderTables();
 });
 

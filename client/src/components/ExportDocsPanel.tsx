@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
-  Boxes, CheckCircle2, Download, ExternalLink, FileSpreadsheet,
-  FileText, Plus, RefreshCw, Save, Search, Sparkles, Stamp, Trash2, Upload,
+  Boxes, CheckCircle2, Download, ExternalLink, Eye, FileSpreadsheet,
+  FileText, Plus, RefreshCw, Save, Search, Sparkles, Stamp, Trash2, X,
 } from 'lucide-react';
 import {
   exportDocsApi,
@@ -163,7 +163,54 @@ export function ExportDocsPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewDocType, setPreviewDocType] = useState<Exclude<ExportDocType, 'ALL'>>('CI');
+  const previewDialogRef = useRef<HTMLDialogElement | null>(null);
+  const previewTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const previewTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const mountedRef = useRef(true);
+
+  const previewTabs: Array<{ id: Exclude<ExportDocType, 'ALL'>; label: string; heading: string }> = [
+    { id: 'CI', label: 'Commercial Invoice', heading: 'COMMERCIAL INVOICE' },
+    { id: 'PL', label: 'Packing List', heading: 'PACKING LIST' },
+    { id: 'PI', label: 'Proforma Invoice', heading: 'PROFORMA INVOICE' },
+    { id: 'OFFER', label: 'Offer Sheet', heading: 'OFFER SHEET' },
+  ];
+
+  function openPreview(docType: Exclude<ExportDocType, 'ALL'>, trigger?: HTMLButtonElement | null) {
+    if (trigger) previewTriggerRef.current = trigger;
+    setPreviewDocType(docType);
+    setPreviewOpen(true);
+  }
+
+  function closePreview() {
+    const dlg = previewDialogRef.current;
+    if (dlg?.open) dlg.close();
+    setPreviewOpen(false);
+    previewTriggerRef.current?.focus();
+  }
+
+  useEffect(() => {
+    const dlg = previewDialogRef.current;
+    if (!dlg) return;
+    if (previewOpen && !dlg.open) {
+      dlg.showModal();
+    } else if (!previewOpen && dlg.open) {
+      dlg.close();
+    }
+  }, [previewOpen]);
+
+  function handlePreviewTabKeyDown(e: KeyboardEvent<HTMLButtonElement>, idx: number) {
+    let next = idx;
+    if (e.key === 'ArrowRight') next = (idx + 1) % previewTabs.length;
+    else if (e.key === 'ArrowLeft') next = (idx - 1 + previewTabs.length) % previewTabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = previewTabs.length - 1;
+    else return;
+    e.preventDefault();
+    setPreviewDocType(previewTabs[next].id);
+    previewTabRefs.current[next]?.focus();
+  }
 
   useEffect(() => {
     mountedRef.current = true;
@@ -350,30 +397,6 @@ export function ExportDocsPanel({
     }));
   }
 
-  async function handleUploadXlsx(file: File) {
-    setBusy(true);
-    setError('');
-    try {
-      const buf = await file.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let binary = '';
-      for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-      const res = await exportDocsApi.parseXlsx(companyId, btoa(binary));
-      if (!mountedRef.current) return;
-      setBundle(res.bundle);
-      setDraftTitle(`${res.bundle.consignee.companyName} · ${res.bundle.terms.invoiceNo}`);
-      if (res.extractedBranding.hasSeal || res.extractedBranding.hasSignature) {
-        const bMeta = await exportDocsApi.getBranding(companyId);
-        if (mountedRef.current) setBrandingMeta(bMeta);
-      }
-      setNotice('업로드한 Excel 파일의 수출 데이터·품목·패킹·인장/서명 정보를 불러왔습니다.');
-    } catch (e) {
-      if (mountedRef.current) setError(e instanceof Error ? e.message : 'Excel 파일을 읽지 못했습니다.');
-    } finally {
-      if (mountedRef.current) setBusy(false);
-    }
-  }
-
   async function handleSaveDraft() {
     setBusy(true);
     setError('');
@@ -537,28 +560,32 @@ export function ExportDocsPanel({
         </p>
       </div>
 
-      {error && (
-        <div role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div role="status" className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
-          {notice}
-        </div>
-      )}
+      <div
+        role="alert"
+        aria-live="assertive"
+        className={error ? 'rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800' : 'sr-only'}
+      >
+        {error}
+      </div>
+      <div
+        role="status"
+        aria-live="polite"
+        className={notice ? 'rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800' : 'sr-only'}
+      >
+        {notice}
+      </div>
 
       {/* 1. SAVED UNCONFIRMED EXPORT DRAFTS LIST */}
       <section className="ol-card space-y-4" aria-label="미확정 수출서류 목록">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-lg font-bold text-slate-900">미확정 수출서류 보관 목록 ({drafts.length})</h2>
-            <p className="text-xs text-slate-500">저장된 수출 견적·송장·포장명세서 초안을 열거나 즉시 PDF로 출력합니다.</p>
+            <p className="text-xs text-slate-600">저장된 수출 견적·송장·포장명세서 초안을 열거나 A4 미리보기 후 즉시 PDF로 출력합니다.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="ol-primary"
+              className="ol-primary min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
               disabled={busy}
               onClick={() => {
                 setActiveDraftId('');
@@ -566,45 +593,41 @@ export function ExportDocsPanel({
                 setBundle(emptyBundle(companyId, companyName));
               }}
             >
-              <Plus size={16} />새 미확정 수출서류
+              <Plus size={16} aria-hidden="true" />새 미확정 수출서류
             </button>
-            <label className="ol-button cursor-pointer">
-              <Upload size={16} />Excel(XTO 양식) 불러오기
-              <input
-                type="file"
-                accept=".xlsx"
-                hidden
-                disabled={busy}
-                onChange={e => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleUploadXlsx(f);
-                  e.target.value = '';
-                }}
-              />
-            </label>
             <button
               type="button"
-              className="ol-button"
+              className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
               disabled={busy}
+              onClick={e => openPreview('CI', e.currentTarget)}
+            >
+              <Eye size={16} aria-hidden="true" />A4 서류 미리보기
+            </button>
+            <button
+              type="button"
+              className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+              disabled={busy}
+              aria-expanded={erpOpen}
               onClick={() => setErpOpen(v => !v)}
             >
-              <Boxes size={16} />ERP 회사 재고 연동 ({erpItems.length})
+              <Boxes size={16} aria-hidden="true" />ERP 회사 재고 연동 ({erpItems.length})
             </button>
             <button
               type="button"
-              className="ol-button"
+              className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
               disabled={busy}
+              aria-expanded={brandingOpen}
               onClick={() => setBrandingOpen(v => !v)}
             >
-              <Stamp size={16} />인장·서명 설정
+              <Stamp size={16} aria-hidden="true" />인장·서명 설정
             </button>
             <button
               type="button"
-              className="ol-button"
+              className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
               disabled={busy}
               onClick={() => void loadWorkspace()}
             >
-              <RefreshCw size={16} />새로고침
+              <RefreshCw size={16} aria-hidden="true" />새로고침
             </button>
           </div>
         </div>
@@ -676,8 +699,8 @@ export function ExportDocsPanel({
             </table>
           </div>
         ) : (
-          <p className="rounded-xl bg-slate-50 p-4 text-center text-sm text-slate-500">
-            저장된 미확정 수출서류가 없습니다. 아래 양식에서 작성하거나 기존 Excel 파일을 불러와 저장하세요.
+          <p className="rounded-xl bg-slate-50 p-4 text-center text-sm text-slate-600">
+            저장된 미확정 수출서류가 없습니다. 아래 양식에서 작성하거나 회사 ERP 재고를 연동해 저장하세요.
           </p>
         )}
       </section>
@@ -1276,7 +1299,7 @@ export function ExportDocsPanel({
                 은행명 · SWIFT
                 <input
                   className="ol-input"
-                  placeholder="IBK / IBKOKRSEXXX"
+                  placeholder="예: KEB Hana Bank / KOEXKRSE"
                   value={`${bundle.bank.bankName}${bundle.bank.swiftCode ? ` / ${bundle.bank.swiftCode}` : ''}`}
                   onChange={e => {
                     const [bName = '', swift = ''] = e.target.value.split('/').map(s => s.trim());
@@ -1671,62 +1694,406 @@ export function ExportDocsPanel({
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 pt-4">
           <button
             type="button"
-            className="ol-primary"
+            className="ol-primary min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             disabled={busy}
             onClick={() => void handleSaveDraft()}
           >
-            <CheckCircle2 size={16} />미확정 수출서류 저장
+            <CheckCircle2 size={16} aria-hidden="true" />미확정 수출서류 저장
           </button>
           <button
             type="button"
-            className="ol-primary"
+            className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+            disabled={busy}
+            onClick={e => openPreview('CI', e.currentTarget)}
+          >
+            <Eye size={16} aria-hidden="true" />A4 서류 미리보기
+          </button>
+          <button
+            type="button"
+            className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             disabled={busy}
             onClick={() => void handleDownloadPdf('CI')}
           >
-            <Download size={16} />Commercial Invoice (A4 PDF)
+            <Download size={16} aria-hidden="true" />Commercial Invoice (A4 PDF)
           </button>
           <button
             type="button"
-            className="ol-primary"
+            className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             disabled={busy}
             onClick={() => void handleDownloadPdf('PL')}
           >
-            <Download size={16} />Packing List (A4 PDF)
+            <Download size={16} aria-hidden="true" />Packing List (A4 PDF)
           </button>
           <button
             type="button"
-            className="ol-button"
+            className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             disabled={busy}
             onClick={() => void handleDownloadPdf('PI')}
           >
-            <FileText size={16} />Proforma Invoice (PDF)
+            <FileText size={16} aria-hidden="true" />Proforma Invoice (PDF)
           </button>
           <button
             type="button"
-            className="ol-button"
+            className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             disabled={busy}
             onClick={() => void handleDownloadPdf('OFFER')}
           >
-            <FileText size={16} />Offer Sheet (PDF)
+            <FileText size={16} aria-hidden="true" />Offer Sheet (PDF)
           </button>
           <button
             type="button"
-            className="ol-button"
+            className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             disabled={busy}
             onClick={() => void handleDownloadPdf('ALL')}
           >
-            <Download size={16} />4종 통합 세트 (A4 PDF)
+            <Download size={16} aria-hidden="true" />4종 통합 세트 (A4 PDF)
           </button>
           <button
             type="button"
-            className="ol-button"
+            className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
             disabled={busy}
             onClick={() => void handleDownloadXlsx()}
           >
-            <FileSpreadsheet size={16} />7시트 Excel (.xlsx) 다운로드
+            <FileSpreadsheet size={16} aria-hidden="true" />7시트 Excel (.xlsx) 다운로드
           </button>
         </div>
       </section>
+
+      {/* 6. NATIVE ACCESSIBLE A4 EXPORT DOCUMENT PREVIEW DIALOG */}
+      <dialog
+        ref={previewDialogRef}
+        aria-labelledby="export-preview-title"
+        onClose={() => {
+          setPreviewOpen(false);
+          previewTriggerRef.current?.focus();
+        }}
+        onClick={e => {
+          if (e.target === previewDialogRef.current) closePreview();
+        }}
+        className="m-auto w-[min(960px,calc(100%-2rem))] max-h-[90dvh] rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/50"
+      >
+        <div className="flex max-h-[90dvh] flex-col">
+          {/* Dialog Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-6 py-4">
+            <div className="min-w-0">
+              <h2 id="export-preview-title" className="text-lg font-bold text-slate-900">
+                미확정 수출서류 A4 미리보기
+              </h2>
+              <p className="text-xs text-slate-600">
+                PDF 출력 전 문서 구성·품목 합계·중량·인장/서명 배치를 확인합니다. (방향키로 서류 유형 전환 가능)
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closePreview}
+              aria-label="미리보기 닫기"
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Document Type Tablist (Roving tabindex + Arrow keys) */}
+          <div
+            role="tablist"
+            aria-label="수출서류 양식 선택"
+            className="flex flex-wrap gap-2 border-b border-slate-200 bg-slate-50 px-6 py-3"
+          >
+            {previewTabs.map((tab, idx) => {
+              const selected = previewDocType === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  ref={el => {
+                    previewTabRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`preview-tab-${tab.id}`}
+                  aria-selected={selected}
+                  aria-controls={`preview-panel-${tab.id}`}
+                  tabIndex={selected ? 0 : -1}
+                  onKeyDown={e => handlePreviewTabKeyDown(e, idx)}
+                  onClick={() => setPreviewDocType(tab.id)}
+                  className={`min-h-[40px] rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${
+                    selected
+                      ? 'bg-indigo-600 text-white shadow-sm'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Scrollable A4 Sheet Preview */}
+          <div
+            role="tabpanel"
+            id={`preview-panel-${previewDocType}`}
+            aria-labelledby={`preview-tab-${previewDocType}`}
+            className="flex-1 overflow-y-auto bg-slate-100 p-4 sm:p-6"
+          >
+            <article className="mx-auto max-w-[794px] space-y-6 rounded-xl border border-slate-300 bg-white p-6 shadow-sm sm:p-8">
+              {/* Sheet Title & Document Metadata */}
+              <header className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-slate-900 pb-4">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-indigo-700">
+                    Unconfirmed Draft · A4 Print Preview
+                  </p>
+                  <h3 className="mt-1 text-2xl font-extrabold tracking-tight text-slate-900">
+                    {previewTabs.find(t => t.id === previewDocType)?.heading}
+                  </h3>
+                </div>
+                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                  <dt className="text-slate-500">Document No.</dt>
+                  <dd className="text-end font-semibold tabular-nums text-slate-900">
+                    {previewDocType === 'OFFER'
+                      ? bundle.terms.offerNo
+                      : previewDocType === 'PI'
+                        ? bundle.terms.proformaNo
+                        : bundle.terms.invoiceNo}
+                  </dd>
+                  <dt className="text-slate-500">Date</dt>
+                  <dd className="text-end font-semibold tabular-nums text-slate-900">
+                    {previewDocType === 'OFFER'
+                      ? bundle.terms.offerDate
+                      : previewDocType === 'PI'
+                        ? bundle.terms.proformaDate
+                        : bundle.terms.invoiceDate}
+                  </dd>
+                  <dt className="text-slate-500">Buyer P.O.</dt>
+                  <dd className="text-end font-medium text-slate-800">{bundle.terms.buyerPoNo || '-'}</dd>
+                </dl>
+              </header>
+
+              {/* Shipper / Consignee / Trade Terms */}
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="min-w-0 rounded-lg border border-slate-200 p-4">
+                  <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Shipper / Exporter
+                  </h4>
+                  <p className="mt-1.5 font-bold text-slate-900">{bundle.shipper.companyName || '(수출자 미입력)'}</p>
+                  <p className="mt-0.5 text-xs text-slate-700">{bundle.shipper.addressLine1}</p>
+                  <p className="text-xs text-slate-700">{bundle.shipper.addressLine2}</p>
+                  <p className="mt-1 text-xs text-slate-600">{bundle.shipper.telFax}</p>
+                </div>
+                <div className="min-w-0 rounded-lg border border-slate-200 p-4">
+                  <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Consignee / Buyer
+                  </h4>
+                  <p className="mt-1.5 font-bold text-slate-900">{bundle.consignee.companyName || '(바이어 미입력)'}</p>
+                  <p className="mt-0.5 text-xs text-slate-700">{bundle.consignee.addressLine1}</p>
+                  <p className="text-xs text-slate-700">{bundle.consignee.addressLine2}</p>
+                  <p className="mt-1 text-xs text-slate-600">{bundle.consignee.telFax}</p>
+                </div>
+              </div>
+
+              <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-4 text-xs sm:grid-cols-4">
+                <div className="min-w-0">
+                  <dt className="text-slate-500">Incoterms</dt>
+                  <dd className="mt-0.5 font-semibold text-slate-900">{bundle.terms.deliveryTerm || '-'}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-slate-500">Payment</dt>
+                  <dd className="mt-0.5 font-semibold text-slate-900">{bundle.terms.paymentTerm || '-'}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-slate-500">Port of Loading</dt>
+                  <dd className="mt-0.5 font-semibold text-slate-900">{bundle.terms.portOfLoading || '-'}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-slate-500">Final Destination</dt>
+                  <dd className="mt-0.5 font-semibold text-slate-900">{bundle.terms.finalDestination || '-'}</dd>
+                </div>
+              </dl>
+
+              {/* Line Items (Offer/PI/CI) or Packing Table (PL) */}
+              {previewDocType === 'PL' ? (
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-100 text-slate-700">
+                      <tr>
+                        <th className="p-2.5 text-start font-semibold">Carton Marks</th>
+                        <th className="p-2.5 text-start font-semibold">Description / HS Code</th>
+                        <th className="p-2.5 text-end font-semibold">CTNs</th>
+                        <th className="p-2.5 text-end font-semibold">Net Wt (kg)</th>
+                        <th className="p-2.5 text-end font-semibold">Gross Wt (kg)</th>
+                        <th className="p-2.5 text-end font-semibold">CBM</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {bundle.packing.map((row, i) => {
+                        const nw = (Number(row.cartons) || 0) * (Number(row.unitNetWeightKg) || 0);
+                        const gw = (Number(row.cartons) || 0) * (Number(row.unitGrossWeightKg) || 0);
+                        const cbm =
+                          ((Number(row.cartons) || 0) *
+                            (Number(row.lengthCm) || 0) *
+                            (Number(row.widthCm) || 0) *
+                            (Number(row.heightCm) || 0)) /
+                          1_000_000;
+                        return (
+                          <tr key={`pl-prev-${i}`}>
+                            <td className="p-2.5 text-start font-medium text-slate-800">{row.cartonMarks}</td>
+                            <td className="p-2.5 text-start text-slate-800">
+                              <div>{row.description}</div>
+                              {row.hsCode && <div className="text-[11px] text-slate-500">HS: {row.hsCode}</div>}
+                            </td>
+                            <td className="p-2.5 text-end tabular-nums text-slate-900">{row.cartons}</td>
+                            <td className="p-2.5 text-end tabular-nums text-slate-900">{nw.toFixed(2)}</td>
+                            <td className="p-2.5 text-end tabular-nums text-slate-900">{gw.toFixed(2)}</td>
+                            <td className="p-2.5 text-end tabular-nums text-slate-900">{cbm.toFixed(4)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="bg-slate-50 font-bold text-slate-900">
+                      <tr>
+                        <td className="p-2.5 text-start" colSpan={2}>TOTAL</td>
+                        <td className="p-2.5 text-end tabular-nums">
+                          {bundle.packing.reduce((s, r) => s + (Number(r.cartons) || 0), 0)}
+                        </td>
+                        <td className="p-2.5 text-end tabular-nums">{totalNw.toFixed(2)}</td>
+                        <td className="p-2.5 text-end tabular-nums">{totalGw.toFixed(2)}</td>
+                        <td className="p-2.5 text-end tabular-nums">{totalCbm.toFixed(4)}</td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-lg border border-slate-200">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-100 text-slate-700">
+                      <tr>
+                        <th className="p-2.5 text-start font-semibold">No.</th>
+                        <th className="p-2.5 text-start font-semibold">Description of Goods</th>
+                        <th className="p-2.5 text-start font-semibold">HS Code</th>
+                        <th className="p-2.5 text-end font-semibold">Qty</th>
+                        <th className="p-2.5 text-end font-semibold">Unit Price</th>
+                        <th className="p-2.5 text-end font-semibold">Amount ({bundle.terms.currency})</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {bundle.items.map((item, i) => {
+                        const amount = (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0);
+                        return (
+                          <tr key={`item-prev-${i}`}>
+                            <td className="p-2.5 text-start tabular-nums text-slate-600">{i + 1}</td>
+                            <td className="p-2.5 text-start font-medium text-slate-900">
+                              {item.description || '(품목명 미입력)'}
+                            </td>
+                            <td className="p-2.5 text-start tabular-nums text-slate-700">{item.hsCode || '-'}</td>
+                            <td className="p-2.5 text-end tabular-nums text-slate-900">
+                              {(Number(item.quantity) || 0).toLocaleString('en-US')} {item.unit}
+                            </td>
+                            <td className="p-2.5 text-end tabular-nums text-slate-900">
+                              {(Number(item.unitPrice) || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </td>
+                            <td className="p-2.5 text-end font-semibold tabular-nums text-slate-900">
+                              {amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="bg-slate-50 font-bold text-slate-900">
+                      <tr>
+                        <td className="p-2.5 text-start" colSpan={5}>TOTAL AMOUNT ({bundle.terms.currency})</td>
+                        <td className="p-2.5 text-end tabular-nums">
+                          {grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              )}
+
+              {/* Validation & Signature Block */}
+              <footer className="flex flex-wrap items-end justify-between gap-4 border-t border-slate-200 pt-4">
+                <div className="space-y-1 text-xs text-slate-600">
+                  <p>
+                    <strong className="text-slate-800">Origin:</strong> {bundle.terms.countryOfOrigin || '-'}
+                  </p>
+                  {bundle.bank.bankName && (
+                    <p>
+                      <strong className="text-slate-800">Bank:</strong> {bundle.bank.bankName}
+                      {bundle.bank.swiftCode ? ` (${bundle.bank.swiftCode})` : ''} · {bundle.bank.accountNo}
+                    </p>
+                  )}
+                  <p className={missingHsCount === 0 ? 'font-medium text-emerald-700' : 'font-medium text-amber-700'}>
+                    {missingHsCount === 0
+                      ? '✓ HS Code 검증 통과 (출력 준비 완료)'
+                      : `⚠ HS Code 미입력 품목 ${missingHsCount}건 확인 필요`}
+                  </p>
+                </div>
+
+                <div className="flex flex-col items-end gap-2 text-end">
+                  <div className="flex items-center gap-3">
+                    {pendingSealData ? (
+                      <img
+                        src={pendingSealData}
+                        alt="등록 예정 인장 이미지"
+                        className="h-14 w-14 object-contain"
+                      />
+                    ) : brandingMeta.hasSeal ? (
+                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                        ✓ 인장 등록됨 ({brandingMeta.sealWidthMm}×{brandingMeta.sealHeightMm}mm)
+                      </span>
+                    ) : (
+                      <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-500">
+                        인장 미등록
+                      </span>
+                    )}
+                    {pendingSigData ? (
+                      <img
+                        src={pendingSigData}
+                        alt="등록 예정 서명 이미지"
+                        className="h-10 max-w-[120px] object-contain"
+                      />
+                    ) : brandingMeta.hasSignature ? (
+                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
+                        ✓ 서명 등록됨 ({brandingMeta.signatureWidthMm}×{brandingMeta.signatureHeightMm}mm)
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="border-t border-slate-400 pt-1 text-xs">
+                    <p className="font-bold text-slate-900">{bundle.shipper.signerName || 'Authorized Signatory'}</p>
+                    <p className="text-slate-600">{bundle.shipper.signerTitle || bundle.shipper.companyName}</p>
+                  </div>
+                </div>
+              </footer>
+            </article>
+          </div>
+
+          {/* Dialog Footer */}
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-white px-6 py-4">
+            <button
+              type="button"
+              className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+              disabled={busy}
+              onClick={() => void handleDownloadPdf('ALL')}
+            >
+              <Download size={16} aria-hidden="true" />4종 통합 세트 PDF
+            </button>
+            <button
+              type="button"
+              className="ol-primary min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+              disabled={busy}
+              onClick={() => void handleDownloadPdf(previewDocType)}
+            >
+              <Download size={16} aria-hidden="true" />
+              {previewTabs.find(t => t.id === previewDocType)?.label} A4 PDF 다운로드
+            </button>
+            <button
+              type="button"
+              className="ol-button min-h-[40px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+              onClick={closePreview}
+            >
+              닫기
+            </button>
+          </div>
+        </div>
+      </dialog>
     </div>
   );
 }

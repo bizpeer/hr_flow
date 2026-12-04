@@ -341,16 +341,6 @@ export const exportDocsApi = {
     );
   },
 
-  parseXlsx(companyId: string, fileBase64: string) {
-    return callJson<{
-      bundle: ExportBundle;
-      extractedBranding: { hasSeal: boolean; hasSignature: boolean };
-    }>(companyId, '/api/xlsx/parse', {
-      method: 'POST',
-      body: JSON.stringify({ companyId, fileBase64 }),
-    });
-  },
-
   generatePdf(companyId: string, docType: ExportDocType, bundle: ExportBundle) {
     return callJson<{ filename: string; base64: string }>(companyId, '/api/documents/pdf', {
       method: 'POST',

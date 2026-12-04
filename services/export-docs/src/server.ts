@@ -28,7 +28,7 @@ import type {
   HsCategory,
   HsSuggestion,
 } from './types.js';
-import { buildExportWorkbook, parseXtoWorkbook } from './xlsx-engine.js';
+import { buildExportWorkbook } from './xlsx-engine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024; // 8 MB
@@ -358,7 +358,7 @@ export function createExportDocsService(options: ExportServiceOptions = {}) {
             'GEMINI_AI_ASSIST',
             'FIREBASE_ERP_BRIDGE',
             'UNCONFIRMED_DRAFTS',
-            'XTO_XLSX_IO',
+            'EXPORT_XLSX_EXPORT',
             'A4_PDF_STAMP_SIGN',
           ],
         });
@@ -632,41 +632,7 @@ export function createExportDocsService(options: ExportServiceOptions = {}) {
         }
       }
 
-      // 8. Parse Uploaded XTO_Export_자동화 Excel (.xlsx base64)
-      if (req.method === 'POST' && pathname === '/api/xlsx/parse') {
-        const body = await readJsonBody(req);
-        const actor = await authorizeCompanyAccess(
-          req,
-          String(body.companyId || req.headers['x-company-id'] || 'DEMO_COMPANY'),
-        );
-        const base64 = String(body.fileBase64 || '')
-          .replace(/^data:[^;]+;base64,/i, '')
-          .trim();
-        if (!base64) {
-          sendJson(res, 400, { error: '업로드할 Excel 파일(fileBase64)이 필요합니다.' });
-          return;
-        }
-        const parsed = await parseXtoWorkbook(Buffer.from(base64, 'base64'), actor.companyId);
-        if (parsed.extractedSealBase64 || parsed.extractedSignatureBase64) {
-          await backend.saveBranding(actor.companyId, {
-            sealImageBase64: parsed.extractedSealBase64,
-            signatureImageBase64: parsed.extractedSignatureBase64,
-          });
-        }
-        const totals = calculateTotalsAndChecks(parsed.bundle);
-        sendJson(res, 200, {
-          ok: true,
-          bundle: parsed.bundle,
-          totals,
-          extractedBranding: {
-            hasSeal: Boolean(parsed.extractedSealBase64),
-            hasSignature: Boolean(parsed.extractedSignatureBase64),
-          },
-        });
-        return;
-      }
-
-      // 9. Generate 7-Sheet XTO Export Automation .xlsx
+      // 8. Generate 7-Sheet Export Automation .xlsx
       if (req.method === 'POST' && pathname === '/api/documents/xlsx') {
         const body = await readJsonBody(req);
         const rawBundle = (body.bundle || body) as Partial<ExportBundle>;

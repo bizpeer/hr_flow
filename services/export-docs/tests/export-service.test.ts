@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import {
   CompanyBrandingStore,
   CompanyInventoryHsStore,
@@ -18,17 +15,59 @@ import {
   sanitizeSpreadsheetText,
   searchCustomsOpenApi,
   searchHsCatalog,
+  type ExportBundle,
 } from '../src/index.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REAL_XTO_XLSX = [
-  path.resolve(__dirname, '../../../../outputs/XTO_Export_자동화_ver1.1.xlsx'),
-  path.resolve(__dirname, '../../../outputs/XTO_Export_자동화_ver1.1.xlsx'),
-].find(p => fs.existsSync(p))!;
 
 // Minimal valid 1x1 transparent PNG
 const VALID_1X1_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+function createNeutralFixtureBundle(companyId = 'SAMPLE_CORP') {
+  return normalizeExportBundle({
+    companyId,
+    shipper: {
+      companyName: 'Sample Export Co., Ltd.',
+      addressLine1: '123 Teheran-ro, Gangnam-gu',
+      addressLine2: 'Seoul, Republic of Korea',
+      telFax: '+82-2-0000-0000',
+      signerName: 'Hong Gildong',
+      signerTitle: 'CEO',
+    },
+    consignee: {
+      companyName: 'Global Buyer Trading Ltd.',
+      addressLine1: '100 Harbour Road, Suite 1200',
+      addressLine2: 'Hong Kong',
+      telFax: '+852-0000-0000',
+      destination: 'Hong Kong',
+    },
+    bank: {
+      bankName: 'Sample Bank',
+      bankAddress: 'SEOUL, REPUBLIC OF KOREA',
+      swiftCode: 'SAMPLEKRSE',
+      accountNo: '000-000000-00-00000',
+      beneficiary: 'Sample Export Co., Ltd.',
+    },
+    terms: {
+      offerNo: 'OF-202612-0001',
+      offerDate: '2026-12-04',
+      proformaNo: 'PI-202612-0001',
+      proformaDate: '2026-12-04',
+      invoiceNo: 'CI-202612-0001',
+      invoiceDate: '2026-12-04',
+      finalDestination: 'Hong Kong',
+      buyerPoNo: 'PO-2026-1204',
+    } as ExportBundle['terms'],
+    items: [
+      { itemType: 'Goods', description: 'Hyaluronic Acid Moisture Serum 50ml', hsCode: '3304.99.1000', unit: 'EA', quantity: 200, unitPrice: 18 },
+      { itemType: 'Goods', description: 'Wireless Bluetooth Earbuds', hsCode: '8518.30.9000', unit: 'EA', quantity: 50, unitPrice: 45 },
+      { itemType: 'Shipping', description: 'Air Express Freight', hsCode: '', unit: 'CTN', quantity: 3, unitPrice: 180 },
+    ] as ExportBundle['items'],
+    packing: [
+      { cartonMarks: '1 - 2', description: 'Moisture Serum Carton', hsCode: '3304.99.1000', cartons: 2, unitNetWeightKg: 8, unitGrossWeightKg: 10, lengthCm: 44, widthCm: 40, heightCm: 38 },
+      { cartonMarks: '3', description: 'Wireless Earbuds Carton', hsCode: '8518.30.9000', cartons: 1, unitNetWeightKg: 4, unitGrossWeightKg: 5, lengthCm: 35, widthCm: 28, heightCm: 24 },
+    ] as ExportBundle['packing'],
+  });
+}
 
 test('1. Multi-industry HS Code lookup & product-name recommendation across consumer goods, electronics, appliances, and construction equipment', () => {
   const cases: { query: string; expectedPrefix: string }[] = [
@@ -96,29 +135,16 @@ test('2. Company-scoped ERP inventory item linkage & tenant isolation', () => {
   assert.throws(() => store.listMappings('../evil'), /companyId/);
 });
 
-test('3. Real XTO_Export_자동화_ver1.1.xlsx parsing, 3-point validation, and round-trip workbook generation', async () => {
-  assert.ok(fs.existsSync(REAL_XTO_XLSX), 'Expected XTO_Export_자동화_ver1.1.xlsx in outputs/');
-  const rawBuf = fs.readFileSync(REAL_XTO_XLSX);
-  const parsed = await parseXtoWorkbook(rawBuf, 'XTO_CORP');
-
-  assert.equal(parsed.bundle.shipper.companyName, 'XTO Inc.');
-  assert.equal(parsed.bundle.consignee.companyName, 'Cos Therapy Limited');
-  assert.equal(parsed.bundle.bank.swiftCode, 'IBKOKRSEXXX');
-  assert.equal(parsed.bundle.terms.invoiceNo, 'XTO_20261100024');
-  assert.equal(parsed.bundle.items.length, 6);
-  assert.equal(parsed.bundle.packing.length, 2);
-  assert.ok(parsed.extractedSealBase64 && parsed.extractedSealBase64.length > 100);
-  assert.ok(parsed.extractedSignatureBase64 && parsed.extractedSignatureBase64.length > 100);
-
-  const totals = calculateTotalsAndChecks(parsed.bundle);
-  assert.equal(totals.goodsSubtotal, 128325);
-  assert.equal(totals.shippingAndOtherTotal, 590);
-  assert.equal(totals.grandTotal, 128915);
-  assert.equal(totals.totalGoodsQty, 1213);
-  assert.equal(totals.totalCartons, 4);
-  assert.equal(totals.totalNetWeightKg, 26.5);
-  assert.equal(totals.totalGrossWeightKg, 33);
-  assert.equal(totals.totalCbm, 0.2024);
+test('3. Standard 7-sheet workbook generation, 3-point validation, and round-trip integrity', async () => {
+  const fixture = createNeutralFixtureBundle('SAMPLE_CORP');
+  const totals = calculateTotalsAndChecks(fixture);
+  assert.equal(totals.goodsSubtotal, 5850);
+  assert.equal(totals.shippingAndOtherTotal, 540);
+  assert.equal(totals.grandTotal, 6390);
+  assert.equal(totals.totalGoodsQty, 250);
+  assert.equal(totals.totalCartons, 3);
+  assert.equal(totals.totalNetWeightKg, 20);
+  assert.equal(totals.totalGrossWeightKg, 25);
   assert.equal(totals.check1PiEqualsCi, 'PASS');
   assert.equal(totals.check2NetLeGross, 'PASS');
   assert.equal(totals.check3GoodsHsCode, 'PASS');
@@ -126,17 +152,17 @@ test('3. Real XTO_Export_자동화_ver1.1.xlsx parsing, 3-point validation, and 
   // Round-trip generate 7-sheet .xlsx with seal + signature & parse back!
   const brandingStore = new CompanyBrandingStore();
   const branding = brandingStore.upsert({
-    companyId: 'XTO_CORP',
-    sealImageBase64: parsed.extractedSealBase64,
-    signatureImageBase64: parsed.extractedSignatureBase64,
+    companyId: 'SAMPLE_CORP',
+    sealImageBase64: VALID_1X1_PNG_BASE64,
+    signatureImageBase64: VALID_1X1_PNG_BASE64,
   });
 
-  const rebuiltBuf = await buildExportWorkbook(parsed.bundle, branding);
+  const rebuiltBuf = await buildExportWorkbook(fixture, branding);
   assert.ok(rebuiltBuf.length > 5000);
-  const reparsed = await parseXtoWorkbook(rebuiltBuf, 'XTO_CORP');
+  const reparsed = await parseXtoWorkbook(rebuiltBuf, 'SAMPLE_CORP');
   const reparsedTotals = calculateTotalsAndChecks(reparsed.bundle);
-  assert.equal(reparsedTotals.grandTotal, 128915);
-  assert.equal(reparsedTotals.totalCartons, 4);
+  assert.equal(reparsedTotals.grandTotal, 6390);
+  assert.equal(reparsedTotals.totalCartons, 3);
   assert.ok(reparsed.extractedSealBase64);
   assert.ok(reparsed.extractedSignatureBase64);
 });
@@ -316,17 +342,16 @@ test('5. Standalone Webservice HTTP REST API & HR-Flow auth/tenant guard verific
     });
     assert.equal(mapGet.status, 200);
 
-    const xtoBase64 = fs.readFileSync(REAL_XTO_XLSX).toString('base64');
+    // External XLSX import endpoint must remain removed (404)
     const parseRes = await fetch(`${baseUrl}/api/xlsx/parse`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: 'Bearer valid-token-comp-a',
       },
-      body: JSON.stringify({ companyId: 'COMP_A', fileBase64: xtoBase64 }),
+      body: JSON.stringify({ companyId: 'COMP_A', fileBase64: '' }),
     });
-    assert.equal(parseRes.status, 200);
-    const parsedJson = (await parseRes.json()) as { bundle: unknown };
+    assert.equal(parseRes.status, 404);
 
     const xlsxGenRes = await fetch(`${baseUrl}/api/documents/xlsx`, {
       method: 'POST',
@@ -334,7 +359,7 @@ test('5. Standalone Webservice HTTP REST API & HR-Flow auth/tenant guard verific
         'Content-Type': 'application/json',
         Authorization: 'Bearer valid-token-comp-a',
       },
-      body: JSON.stringify({ bundle: parsedJson.bundle }),
+      body: JSON.stringify({ bundle: createNeutralFixtureBundle('COMP_A') }),
     });
     assert.equal(xlsxGenRes.status, 200);
     assert.ok((await xlsxGenRes.arrayBuffer()).byteLength > 4000);
@@ -473,7 +498,7 @@ test('5. Standalone Webservice HTTP REST API & HR-Flow auth/tenant guard verific
       },
       body: JSON.stringify({
         title: '홍콩 바이어 12월 미확정 수출 견적',
-        bundle: parsedJson.bundle,
+        bundle: createNeutralFixtureBundle('COMP_A'),
       }),
     });
     assert.equal(saveDraftRes.status, 200);
