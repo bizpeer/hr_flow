@@ -741,6 +741,13 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await expect(detail).toContainText('직접 거래처');
   await expect(detail).toContainText('2,900원');
   await expect(detail).toContainText('2,200원');
+  const fitsOneLine=nodes=>nodes.length>0&&nodes.every(el=>{
+    const range=document.createRange();range.selectNodeContents(el.firstChild);
+    const digits=range.getBoundingClientRect(),unit=el.lastElementChild.getBoundingClientRect();
+    return digits.height>0&&unit.left>=digits.right-1&&unit.top<digits.bottom&&el.scrollWidth<=el.clientWidth+1;
+  });
+  await actor.page.evaluate(()=>document.fonts.ready.then(()=>true));
+  expect(await detail.locator('.erp-dashboard-amount:visible').evaluateAll(fitsOneLine)).toBe(true);
   await actor.page.screenshot({path:testInfo.outputPath('erp-dashboard-payable.png')});
   await actor.page.keyboard.press('Escape');
   await expect(payable).toBeFocused();
@@ -764,11 +771,8 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   for(const width of [viewport.width,1280,390,320]){
     await actor.page.setViewportSize({width,height:viewport.height});
     await actor.page.evaluate(()=>document.fonts.ready.then(()=>true));
-    expect(await cards.locator('.erp-dashboard-amount').evaluateAll(nodes=>nodes.every(el=>{
-      const range=document.createRange();range.selectNodeContents(el.firstChild);
-      const digits=range.getBoundingClientRect(),unit=el.lastElementChild.getBoundingClientRect();
-      return unit.left>=digits.right-1&&unit.top<digits.bottom&&el.scrollWidth<=el.clientWidth+1;
-    }))).toBe(true);
+    // Closed dialog descendants have no layout. Its amounts were checked while open.
+    expect(await cards.locator('.erp-dashboard-amount:visible').evaluateAll(fitsOneLine)).toBe(true);
     if(width===viewport.width)await cards.screenshot({path:testInfo.outputPath('erp-dashboard-money.png')});
   }
   await actor.page.setViewportSize(viewport);
