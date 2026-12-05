@@ -18,6 +18,7 @@ async function planReturnSettlement(tx,parent,job,rows) {
   const documentId=documentIds[0],beforeReport=settlementReport(data,date),afterReport=settlementReport(simulated,date);
   const before=beforeReport.documents.find(d=>d.id===documentId),after=afterReport.documents.find(d=>d.id===documentId);
   if(!before||!after)fail('failed-precondition','반품의 원출고 금액을 확인해 주세요.');
+  if(job.input.fullReturn&&after.billed!==0)fail('failed-precondition','전체 반품 후 매출액이 0이 아닙니다. 원출고 내역을 확인해 주세요.');
   const released=Math.max(0,-after.balance);
   const shared={companyId:parent.id,partnerId:after.partnerId,partnerName:after.partnerName,currency:after.currency,date,notes:job.input.reason,
     createdAt:job.createdAt,createdBy:job.createdBy,sourceKind:'SALES_RETURN',recoveryId:job.id,recoveryDocumentId:documentId};

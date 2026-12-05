@@ -23,7 +23,7 @@ function createShipmentHandler({db,now,context,load}) {
         const snapshot=M.hash({data,filters,asOf});
         if(offset&&input.snapshot!==snapshot)fail('failed-precondition','출고·수금 내역이 변경되었습니다. 처음부터 다시 조회해 주세요.');
         const search=master.normalize(filters.search),recoveries=recoveryBalances(data,report,asOf);
-        const rows=report.documents.filter(d=>!d.openingReceivable).map(d=>({...d,recoveryCredit:recoveries.get(d.id)?.credit||0})).filter(d=>d.date>=filters.from&&d.date<=filters.to&&(!search||master.normalize(`${d.documentNo} ${d.partnerName}`).includes(search))&&
+        const rows=report.documents.filter(d=>!d.openingReceivable).map(d=>({...d,recoveryCredit:recoveries.get(d.id)?.refundable||0})).filter(d=>d.date>=filters.from&&d.date<=filters.to&&(!search||master.normalize(`${d.documentNo} ${d.partnerName}`).includes(search))&&
           (filters.status==='ALL'||filters.status==='OPEN'&&d.balance>0||filters.status==='PAID'&&d.balance===0&&!d.recoveryCredit||filters.status==='REFUND'&&(d.balance<0||d.recoveryCredit>0)));
         return {companyId:parent.id,asOf,snapshot,rows:rows.slice(offset,offset+30),total:rows.length,nextOffset:rows.length>offset+30?offset+30:null};
       }

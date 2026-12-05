@@ -61,6 +61,45 @@ test('aging counts UTC calendar days across leap years and omits future financia
   const r=settlementReport(data,'2024-03-01');assert.deepEqual(r.totals,[{currency:'USD',balance:135,refundDue:0}]);assert.equal(r.documents[0].overdueDays,2);assert.equal(r.documents[0].overdueAmount,135);assert.equal(settlementReport(data,'2024-03-02').documents[0].overdueAmount,100);
 });
 test('receivables, bundles and customer custody remain atomic and tenant-scoped',async t=>{try{
+  await t.test('full return restores remaining lines atomically and a recorded refund clears the payable',async()=>{
+    await reset();await post('입고',[line('PART2','5','40')]);
+    const rows=await post('출고',[line('PART','3','100'),line('PART2','2','50')]);
+    const doc=(await settlements()).documents[0];
+    await paidCommit(await paidPreview(doc.id,{amount:'440'}));
+    const sourceId=rows.find(r=>r.itemId==='part').id;
+    await correct('SALES_RETURN',sourceId,'1');
+    const input={type:'SALES_RETURN',sourceId,fullReturn:true,date:'2026-11-12',reason:'잔여 전량 반품'};
+    const preview=async data=>(await corrections(req({action:'preview',id:'all-'+(++seq),input:data}))).correction;
+    await reject(preview({...input,quantity:'1'}),'invalid-argument');
+    const job=await preview(input);
+    assert.equal(job.rows.length,2);assert.equal(job.settlement.returnAmount,330);
+    const confirm=()=>corrections(req({action:'commit',id:job.id,fingerprint:job.fingerprint}));
+    await confirm();await confirm();await reject(preview(input));
+    assert.deepEqual([(await stock('part')).quantity,(await stock('part2')).quantity],[10,5]);
+    assert.deepEqual([(await stock('part')).value,(await stock('part2')).value],[1000,200]);
+    const detail=()=>finance(req({action:'shipmentDetail',documentId:doc.id}));
+    assert.equal((await detail()).document.billed,0);
+    assert.equal((await detail()).recovery.refundable,440);
+    await recoveryCommit(await recoveryPreview(doc.id,'REFUND','140'));
+    assert.equal((await detail()).recovery.refundable,300);
+    await recoveryCommit(await recoveryPreview(doc.id,'REFUND','300'));
+    const final=await detail();
+    assert.deepEqual([final.recovery.refunded,final.recovery.refundable,final.recovery.partnerBalance],[440,0,0]);
+    await reject(recoveryPreview(doc.id,'REFUND','1'));
+  });
+  await t.test('full return restores bundle components and a shared standalone item once',async()=>{
+    await reset();await post('입고',[line('PART2','10','50')]);
+    await save('items','set',{...itemValues('SET','세트'),itemType:'BUNDLE',components:[{itemId:'part',quantity:'2'},{itemId:'part2',quantity:'1'}]});
+    const rows=await post('출고',[line('SET','2','500'),line('PART','1','100')]);
+    const sourceId=rows.find(r=>r.stockMode==='BUNDLE').id;
+    await correct('SALES_RETURN',sourceId,'1');
+    const input={type:'SALES_RETURN',sourceId,fullReturn:true,date:'2026-11-12',reason:'잔여 세트와 일반품 반품'};
+    const j=(await corrections(req({action:'preview',id:'all-set',input}))).correction;
+    await corrections(req({action:'commit',id:j.id,fingerprint:j.fingerprint}));
+    assert.equal((await settlements()).documents[0].billed,0);
+    assert.deepEqual([(await stock('part')).quantity,(await stock('part2')).quantity],[10,10]);
+    assert.deepEqual([(await stock('part')).value,(await stock('part2')).value],[1000,500]);
+  });
   await t.test('automatic return settlement reduces credit and shows pending returns without fabricating payouts',async()=>{
     for(const [paid,balance,due,reduced]of [[0,440,0,660],[550,0,110,550],[1100,0,660,0]]){
       await reset();const [sale]=await post('출고',[line('PART','5','200')]),doc=(await settlements()).documents[0];

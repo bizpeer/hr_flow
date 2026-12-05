@@ -5,7 +5,7 @@ import { auth, functions } from '../firebase';
 import { useAuthStore } from '../store/authStore';
 
 export type CorrectionType = 'CANCEL' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'COUNT' | 'VALUE';
-export interface CorrectionInput { type: CorrectionType; date: string; reason: string; sourceId?: string; itemId?: string; warehouseId?: string; quantity?: string; value?: string }
+export interface CorrectionInput { fullReturn?:true; type: CorrectionType; date: string; reason: string; sourceId?: string; itemId?: string; warehouseId?: string; quantity?: string; value?: string }
 export interface TransferInput { type: 'TRANSFER'; date: string; reason: string; warehouseId: string; allocations: { itemId: string; warehouseId: string; quantity: string }[] }
 export interface TransferStock { id: string; itemId: string; code: string; name: string; unit: string; active: boolean; quantity: number; value: number }
 export interface CorrectionRow { rowNo: number; name: string; code: string; warehouseName: string; transferWarehouseName?: string; unit: string; direction: string; sourceDocumentNo: string;

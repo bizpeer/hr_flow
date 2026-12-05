@@ -6,10 +6,15 @@ const M = require('./erp-ledger-model');
 const { custodyContext } = require('./erp-custody-model');
 const TYPES = ['CANCEL','SALES_RETURN','PURCHASE_RETURN','COUNT','VALUE','TRANSFER'];
 function inputOf(value) {
-  M.exactObject(value, ['type','date','reason','sourceId','itemId','warehouseId','quantity','value','allocations']);
+  M.exactObject(value, ['type','date','reason','sourceId','itemId','warehouseId','quantity','value','allocations','fullReturn']);
   if (!TYPES.includes(value.type)) fail('invalid-argument', '취소·반품·조정 유형을 선택해 주세요.');
   const result = { type: value.type, date: M.date(value.date), reason: M.text(value.reason, '처리 사유', 500, true) };
   if (result.reason.length < 3) fail('invalid-argument', '처리 사유를 3자 이상 입력해 주세요.');
+  if (value.fullReturn !== undefined) {
+    if (value.fullReturn !== true || value.type !== 'SALES_RETURN' || value.quantity !== undefined)
+      fail('invalid-argument','전체 반품은 출고 문서에만 적용하며 수량은 서버에서 계산합니다.');
+    result.fullReturn=true;
+  }
   if (value.type === 'TRANSFER') {
     if (['sourceId','itemId','quantity','value'].some(key => value[key] !== undefined)) fail('invalid-argument', '창고 이동은 출발 창고와 품목별 도착 창고·수량만 지정합니다.');
     result.warehouseId = master.identifier(value.warehouseId);
@@ -34,7 +39,7 @@ function inputOf(value) {
   } else {
     result.sourceId = master.identifier(value.sourceId);
     if (value.itemId || value.warehouseId || value.value != null && value.value !== '') fail('invalid-argument', '원거래의 품목·창고·금액은 서버에서 결정합니다.');
-    if (value.type !== 'CANCEL') {
+    if (value.type !== 'CANCEL' && !result.fullReturn) {
       result.quantityScaled = M.decimal(value.quantity, 4, '반품 수량', 1e12);
       if (!result.quantityScaled) fail('invalid-argument', '반품 수량은 0보다 커야 합니다.');
     } else if (value.quantity != null && value.quantity !== '') fail('invalid-argument', '취소는 문서 전체를 반대로 기록합니다.');
@@ -150,17 +155,39 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
       } else {
         if (original.bundleParentId) fail('failed-precondition', '구성품이 아닌 조합상품 원출고 행에서 반품해 주세요.');
         if (original.type !== 'MOVEMENTS' || original.direction !== (input.type === 'SALES_RETURN' ? '출고' : '입고')) fail('failed-precondition', '해당 유형의 원입고·원출고 행을 선택해 주세요.');
-        sources = [original];
-        if (original.stockMode === 'BUNDLE') {
-          if (!Array.isArray(original.bundle) || !original.bundle.length) fail('failed-precondition','판매 당시 조합 구성을 확인해 주세요.');
-          for (const part of original.bundle) {
-            const component = await read(parent.collection('erpMovements').doc(master.identifier(part.movementId)));
-            if (!component.exists || component.data().bundleParentId !== original.id || component.data().quantityScaled !== part.quantityScaled) fail('failed-precondition','구성품 원장 연결을 확인해 주세요.');
-            const scaled = BigInt(part.quantityScaled) * BigInt(input.quantityScaled);
-            if (scaled % BigInt(original.quantityScaled)) fail('invalid-argument','구성품 반품수량은 소수점 4자리까지 표현할 수 있어야 합니다.');
-            sources.push({ ...component.data(), id:component.id, requestedReturnQuantityScaled:Number(scaled / BigInt(original.quantityScaled)) });
+        let originals=[original];
+        if(input.fullReturn){
+          const group=await tx.get(parent.collection('erpMovements').where('documentNo','==',original.documentNo).limit(201));
+          if(group.size>200)fail('resource-exhausted','문서의 원장 행이 200개를 초과합니다.');
+          originals=group.docs.map(d=>({...d.data(),id:d.id})).filter(r=>r.type==='MOVEMENTS'&&!r.bundleParentId).sort(M.compare);
+          if(!originals.some(r=>r.id===original.id))fail('failed-precondition','원출고 문서를 확인해 주세요.');
+          await prefetch(originals.map(r=>parent.collection('erpMovementLinks').doc(r.id)));
+        }
+        sources=[];
+        for(const sale of originals){
+          master.verifyTenant(sale,companyId);
+          let qty=input.quantityScaled;
+          if(input.fullReturn){
+            if(sale.direction!=='출고'||sale.partnerId!==original.partnerId||sale.currency!==original.currency||sale.importId!==original.importId)
+              fail('failed-precondition','같은 출고 문서의 거래처·통화·원장을 확인해 주세요.');
+            const usage=await link(sale.id);
+            qty=sale.quantityScaled-usage.returnedQuantityScaled;
+            if(usage.cancelledBy||qty===0)continue;
+            if(!Number.isSafeInteger(qty)||qty<0)fail('failed-precondition','반품 가능 수량을 확인해 주세요.');
+          }
+          sources.push(input.fullReturn?{...sale,requestedReturnQuantityScaled:qty}:sale);
+          if(sale.stockMode!=='BUNDLE')continue;
+          if(!Array.isArray(sale.bundle)||!sale.bundle.length)fail('failed-precondition','판매 당시 조합 구성을 확인해 주세요.');
+          for(const part of sale.bundle){
+            const component=await read(parent.collection('erpMovements').doc(master.identifier(part.movementId)));
+            if(!component.exists||component.data().bundleParentId!==sale.id||component.data().quantityScaled!==part.quantityScaled)
+              fail('failed-precondition','구성품 원장 연결을 확인해 주세요.');
+            const scaled=BigInt(part.quantityScaled)*BigInt(qty);
+            if(scaled%BigInt(sale.quantityScaled))fail('invalid-argument','구성품 반품수량은 소수점 4자리까지 표현할 수 있어야 합니다.');
+            sources.push({...component.data(),id:component.id,requestedReturnQuantityScaled:Number(scaled/BigInt(sale.quantityScaled))});
           }
         }
+        if(!sources.length)fail('failed-precondition','반품 가능한 잔여 수량이 없습니다.');
       }
     }
     await prefetch(sources.flatMap(source=>[parent.collection('erpItems').doc(master.identifier(source.itemId)),parent.collection('erpWarehouses').doc(master.identifier(source.warehouseId)),
