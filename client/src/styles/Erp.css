@@ -318,3 +318,12 @@
 .erp-review-policy {margin: 1rem 0;}
 .erp-review-policy section {margin-top: .75rem; padding: 1rem; border: 1px solid #d7dce1; border-radius: .75rem;}
 .erp-review-policy-fields {display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 1rem;}
+
+.erp-month-detail { min-width:0; }
+.erp-month-detail h2 { scroll-margin-top:100px; }
+.erp-month-detail .wf-field { max-width:420px; }
+.erp-month-detail .erp-detail-total { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 16px; font-weight:600; }
+.erp-detail-total strong { font-size:clamp(20px,4vw,28px); color:var(--wf-primary-800); }
+.erp-month-detail .erp-table td:nth-child(2) { font-weight:650; }
+.erp-month-detail .erp-table :is(th,td):first-child { min-width:104px; max-width:220px; white-space:normal; overflow-wrap:anywhere; }
+.erp-month-detail .erp-table-scroll { margin-bottom:16px; }

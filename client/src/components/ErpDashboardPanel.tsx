@@ -1,3 +1,5 @@
+import {ErpDashboardDetail} from './ErpDashboardDetail';
+import {detailTitles,detailTotal,isDetail,type DetailKind} from '../utils/erpDashboardDetail';
 import { Link, useSearchParams } from 'react-router-dom';
 import { erpPath } from '../utils/erpNavigation';
 import {DashboardAmount,DashboardUnit} from './ErpDashboardAmount';
@@ -42,10 +44,28 @@ export function ErpDashboardPanel({companyId,onFinance,onLedger,onHistory,initia
     setError('');
     setRequest({month});
   }
+  const detail=params.get('detail');
+  function detailPath(kind?:DetailKind){
+    const next=new URLSearchParams(params);
+    next.set('month',request.month);
+    if(kind)next.set('detail',kind);else next.delete('detail');
+    return '/erp?'+next.toString();
+  }
+  if(isDetail(detail)){
+    if(!data)return <section className="wf-panel">{error?<p role="alert" className="erp-error">{error}</p>:<p role="status">{month} 상세 내역을 조회하고 있습니다.</p>}
+      <Link className="wf-btn" to={detailPath()} replace>월별 대시보드로 돌아가기</Link></section>;
+    return <div className="erp-dashboard"><ErpDashboardDetail data={data} kind={detail} back={detailPath()}/></div>;
+  }
+  function amountLink(report:ErpDashboard,kind:DetailKind){
+    return <Link className="erp-balance-link" to={detailPath(kind)}>
+      <strong><DashboardAmount value={number(detailTotal(report,kind))}/></strong>
+      <span className="erp-balance-action">{detailTitles[kind]} 상세 <ChevronRight size={16} aria-hidden="true"/></span>
+    </Link>;
+  }
   const scale=Math.max(1,...(data?.trend.flatMap(r=>[Math.abs(r.salesKRW),Math.abs(r.purchasesKRW)])||[]));
   return <div className="erp-dashboard" aria-busy={busy}><section className="wf-panel" aria-label="ERP 월별 대시보드"><div className="erp-dashboard-heading"><div><h2 className="wf-section-title">월별 경영 대시보드</h2><p className="wf-muted">재고자산 · 매출 · 매입 · 미지급금 · 외상매출</p></div><form className="erp-dashboard-period" onSubmit={e=>{e.preventDefault();void query();}}><label className="wf-field"><span>대시보드 조회 월</span><input className="wf-input" type="month" required min="2000-01" max={erpToday().slice(0,7)} value={month} disabled={busy} onChange={e=>{setMonth(e.target.value);setData(null);}} /></label><button className="wf-btn wf-btn-primary" disabled={busy}><RefreshCw size={16} aria-hidden="true"/>월별 조회</button></form></div>
     {data&&<><p className="erp-dashboard-asof"><strong>{data.month}</strong> · {data.from} ~ {data.asOf}{data.partialMonth?' · 당월 진행 중':' · 월말 기준'}</p>
-    <div className="erp-dashboard-kpis"><article><span><Boxes size={19} aria-hidden="true"/>재고자산</span><strong><DashboardAmount value={number(data.inventoryValue)}/></strong><p>{data.asOf} 기준 확정 장부금액</p></article><article><span><TrendingUp size={19} aria-hidden="true"/>당월 순매출</span><strong><DashboardAmount value={number(data.salesKRW)}/></strong><p>부가세 제외 · 거래 당시 환율</p></article><article><span><ShoppingCart size={19} aria-hidden="true"/>당월 순매입</span><strong><DashboardAmount value={number(data.purchasesKRW)}/></strong><p>부가세 제외 · 원매입 반품금액 차감</p><ErpDashboardPayables dashboard={data}/></article><article>
+    <div className="erp-dashboard-kpis"><article><span><Boxes size={19} aria-hidden="true"/>재고자산</span>{amountLink(data,'assets')}<p>{data.asOf} 기준 확정 장부금액</p></article><article><span><TrendingUp size={19} aria-hidden="true"/>당월 순매출</span>{amountLink(data,'sales')}<p>부가세 제외 · 거래 당시 환율</p></article><article><span><ShoppingCart size={19} aria-hidden="true"/>당월 순매입</span>{amountLink(data,'purchases')}<p>부가세 제외 · 원매입 반품금액 차감</p><ErpDashboardPayables dashboard={data}/></article><article>
       <span><Wallet size={19} aria-hidden="true"/>미수금 (외상매출 잔액)</span>
       <Link className="erp-balance-link" to={erpPath('finance')} title="오늘 기준 미수금·수금 관리">
         {(data.currencies.length?data.currencies:[{currency:'KRW',outstanding:0}]).map(c=>

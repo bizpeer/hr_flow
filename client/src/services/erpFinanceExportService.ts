@@ -10,17 +10,28 @@ export interface FinanceExportReport {
 interface ExportPdf extends Pick<FinanceExportReport,'companyId'|'kind'|'month'|'asOf'|'partnerId'|'sourceSnapshot'|'snapshot'|'name'>{mimeType:string;size:number;sha256:string;base64:string}
 const invoke=httpsCallable<Record<string,unknown>,FinanceExportReport|ExportPdf>(functions,'manageErpFinance',{timeout:120000});
 const validHash=(s:unknown)=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
-export async function downloadFinanceReport(request:FinanceExportRequest,format:'XLSX'|'PDF'){
+async function fetchReport(request:FinanceExportRequest,format:'DATA'|'PDF'){
   const scope=erpScope(request.companyId,true);
   if(!validHash(request.snapshot))throw Error('다시 조회한 후 출력해 주세요.');
   const {companyId,snapshot}=request;
   const input=request.kind==='DASHBOARD'?{action:'dashboardExport',month:request.month}:request.kind==='PARTNER_MONTH'?{action:'partnerMonthExport',month:request.month,partnerId:request.partnerId}:{action:'statementExport',to:request.to,partnerId:request.partnerId};
-  const result=(await invoke({...input,companyId,snapshot,format:format==='PDF'?'PDF':'DATA'})).data;
+  const result=(await invoke({...input,companyId,snapshot,format})).data;
   const checkScope=()=>{if(scope!==erpScope(companyId,true))throw Error('사용자·회사 권한이 변경되었습니다.');};
   checkScope();
   if(!result||result.companyId!==companyId||result.kind!==request.kind||result.sourceSnapshot!==snapshot||!validHash(result.snapshot)||
     (request.kind==='DASHBOARD'?result.month!==request.month||result.partnerId!=='':request.kind==='PARTNER_MONTH'?result.month!==request.month||result.partnerId!==request.partnerId:result.asOf!==request.to||result.partnerId!==request.partnerId))throw Error('출력 자료의 회사·조회 조건이 일치하지 않습니다.');
   if(typeof result.name!=='string'||!/^[^\\/:*?"<>|]{1,180}$/.test(result.name)||/\p{Cc}/u.test(result.name))throw Error('파일명을 확인할 수 없습니다.');
+  return {result,checkScope};
+}
+
+export async function loadDashboardReport(request:Extract<FinanceExportRequest,{kind:'DASHBOARD'}>){
+  const {result}=await fetchReport(request,'DATA');
+  if(!('sections' in result)||!Array.isArray(result.sections))throw Error('월별 상세 자료를 확인할 수 없습니다.');
+  return result;
+}
+
+export async function downloadFinanceReport(request:FinanceExportRequest,format:'XLSX'|'PDF'){
+  const {result,checkScope}=await fetchReport(request,format==='PDF'?'PDF':'DATA');
   let blob:Blob,name:string;
   if(format==='PDF'){
     const pdf=result as ExportPdf;

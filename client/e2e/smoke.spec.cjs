@@ -678,6 +678,23 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await expect(dashboard.getByRole('article').filter({hasText:'당월 순매입'}).getByText('2,000원',{exact:true})).toBeVisible();
   await expect(dashboard.getByRole('link',{name:/0원.*미지급금 관리/})).toBeVisible({timeout:65000});
   await expect(dashboard.locator('.erp-dashboard-asof')).toContainText('2026-11-30');
+  for(const [kind,label,value] of [['assets','재고자산','2,250원'],['sales','당월 순매출','1,500원'],['purchases','당월 순매입','2,000원']]){
+    await dashboard.getByRole('link',{name:new RegExp(label+' 상세')}).getByText(value,{exact:true}).click({timeout:65000});
+    await expect(actor.page).toHaveURL(new RegExp('month=2026-11&detail='+kind));
+    const panel=actor.page.getByRole('region',{name:label+' 상세',exact:true});
+    await expect(panel).toContainText('2026-11-30',{timeout:65000});
+    await expect(panel.locator('.erp-detail-total')).toContainText(value);
+    await expect(panel.getByRole('table',{name:label+' 상세 내역'})).toBeVisible({timeout:65000});
+    await panel.getByRole('searchbox').fill('NO-MATCH-DETAIL');
+    await expect(panel.getByText(/검색 결과 0건/)).toBeVisible();
+    await panel.getByRole('searchbox').fill('');
+    expect(await actor.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+    if(kind==='assets')await actor.page.screenshot({path:testInfo.outputPath('erp-month-assets.png'),fullPage:true});
+    if(kind==='sales')await actor.page.goBack();
+    else await panel.getByRole('link',{name:'월별 대시보드로 돌아가기'}).click();
+    await expect(dashboard.getByLabel('대시보드 조회 월')).toHaveValue('2026-11',{timeout:65000});
+    await expect(dashboard.locator('.erp-dashboard-asof')).toContainText('2026-11-30',{timeout:65000});
+  }
   const monthlyBook=await financeExportDownload(actor.page,dashboard.getByRole('button',{name:'월별 보고서 Excel',exact:true}),'xlsx');
   expect(monthlyBook.find(s=>s.sheet==='월별 요약').data.find(r=>r[0]==='재고자산')[1]).toBe(2250);
   expect(monthlyBook.find(s=>s.sheet==='매출내역').data[1][5]).toBe(1500);
