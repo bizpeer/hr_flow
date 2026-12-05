@@ -9,7 +9,7 @@ export interface DocumentInput { kind: DocumentKind; issueDate: string; validUnt
   currency: string; sourceDocumentNo: string; lines: DocumentLineInput[]; paymentTerms: string; deliveryTerms: string; tradeTerms: string; notes: string }
 export interface DocumentRow { rowNo: number; sourceId: string; code: string; description: string; specification: string; unit: string;
   quantityScaled: number; priceScaled: number; supplyMinor: number; taxMinor: number; notes: string }
-export interface PrintBranding { companyName: string; companyNameKo: string; address: string; representative: string; registrationNumber: string;
+export interface PrintBranding { bankDetails?: string; companyName: string; companyNameKo: string; address: string; representative: string; registrationNumber: string;
   sealRegistered: boolean; sealWidthMm: number; sealHeightMm: number; settingsVersion: number; profileVersion: number }
 export interface DocumentSnapshot { kind: DocumentKind; issueDate: string; currency: string; rows: DocumentRow[]; branding: PrintBranding;
   buyer: { name: string; address: string }; totals: { supplyMinor: number; taxMinor: number; totalMinor: number } }

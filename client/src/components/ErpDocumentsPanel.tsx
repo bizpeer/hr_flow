@@ -115,6 +115,7 @@ function DraftEditor({ companyId, document, items, partners, busy, onSave, onIss
     {preview && !dirty && <div className="erp-document-preview" aria-label="발행 내용 확인"><h3>발행 내용 확인</h3>
       <p>{preview.branding.companyName} → {preview.buyer.name} · {preview.issueDate}</p>
       <div className="erp-table-scroll" tabIndex={0} role="region" aria-label="발행 품목 가로 스크롤"><table className="erp-table"><thead><tr><th>품목</th><th>수량</th><th>공급가액</th><th>세액</th></tr></thead><tbody>{preview.rows.map(row => <tr key={row.rowNo}><td>{row.description}<small className="erp-cell-note">{row.code} · {row.specification}</small></td><td>{row.quantityScaled / 10000} {row.unit}</td><td>{money(row.supplyMinor, preview.currency)}</td><td>{money(row.taxMinor, preview.currency)}</td></tr>)}</tbody></table></div>
+      <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{preview.branding.bankDetails||'인쇄할 입금계좌가 없습니다. 필요하면 공급자 설정에 저장한 뒤 초안을 다시 저장해 주세요.'}</p>
       <p className="erp-document-total">합계 {money(preview.totals.totalMinor, preview.currency)}</p>
       <p className="erp-form-note">{preview.branding.sealRegistered ? `등록 인감 ${preview.branding.sealWidthMm} × ${preview.branding.sealHeightMm}mm를 발행본에 사용합니다.` : '회사 서류 템플릿에 법인 인감을 등록한 뒤 초안을 다시 저장해 주세요.'}</p>
       <label className="erp-active-field"><input type="checkbox" checked={confirmed} disabled={disabled} onChange={event => setConfirmed(event.target.checked)} />거래처·금액·등록 인감을 확인했습니다.</label>

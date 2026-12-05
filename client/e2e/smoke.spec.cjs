@@ -180,7 +180,7 @@ async function openErp(page,label){
   const groups={'문서별 배분·환불':'미수금·수금','매입대금·미지급금':'입고','거래처 월간 정산':'대시보드','품목·재고현황':'품목·재고','입출고 총괄·원장':'품목·재고','창고 이동':'품목·재고','보관·차용':'품목·재고','Excel 업로드':'입고','기초재고 원가 확정':'입고','출고등록':'판매·출고','출고 문서 관리':'판매·출고','거래서류 발행':'판매·출고','미수금·수금':'미수금·수금'};
   const group=groups[label];
   const main=group?page.getByRole('navigation',{name:'ERP 주 메뉴',exact:true}).getByRole('button',{name:group,exact:true}):page.getByRole('button',{name:'관리자 관리',exact:true});
-  if(await main.getAttribute('aria-current')!=='page')await main.click();
+  if(group===label||await main.getAttribute('aria-current')!=='page')await main.click();
   await expect(main).toHaveAttribute('aria-current','page');
   if(group===label)return;
   const sub=page.getByRole('navigation',{name:'ERP 세부 업무',exact:true});
@@ -812,10 +812,11 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await cards.getByRole('link',{name:/미수금 관리/}).getByText('966,379,200원',{exact:true}).click();
   await expect(actor.page).toHaveURL(/menu=receivables&view=finance/);
   await expect(actor.page.getByRole('heading',{name:'입금내역',exact:true})).toBeVisible({timeout:65000});
-  await actor.page.goBack();
+  await actor.page.getByRole('button',{name:/월별 대시보드로 돌아가기/}).click();
   await expect(dashboard.getByLabel('대시보드 조회 월')).toHaveValue('2026-11',{timeout:65000});
   await cards.getByRole('link',{name:/미지급금 관리/}).getByText('1,500원',{exact:true}).click({timeout:65000});
   await expect(actor.page).toHaveURL(/menu=inbound&view=suppliers/);
+  await expect(actor.page.getByRole('button',{name:/월별 대시보드로 돌아가기/})).toBeVisible();
   await suppliers.getByRole('button',{name:'지급 등록',exact:true}).click({timeout:65000});
   await suppliers.getByRole('button',{name:'잔액 전액 입력'}).click();
   await suppliers.getByRole('button',{name:'지급 확인',exact:true}).click();
