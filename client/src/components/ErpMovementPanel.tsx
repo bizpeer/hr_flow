@@ -1,3 +1,4 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
 import {erpMoney as purchaseMoney} from '../services/erpAccountService';
 import { quickLineAmounts } from '../utils/erpQuickMovement';
 import { erpAccessOf, erpCanAdmin } from '../utils/erpAccess';
@@ -136,6 +137,24 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
     return () => { live.current = false; };
   }, [companyId, initialItem, direction, isAdmin]);
 
+  const [searchPartners,setSearchPartners]=useState(false);
+  useEffect(()=>{
+    const cursor=cursors.partners;
+    if(!searchPartners||!cursor)return;
+    let active=true;
+    void erpService.list(companyId,'partners','','name',cursor).then(page=>{
+      if(!active)return;
+      setPartners(previous=>{
+        const ids=new Set(previous.map(row=>row.id));
+        return [...previous,...page.records.filter(row=>!ids.has(row.id))];
+      });
+      setCursors(previous=>({...previous,partners:page.nextCursor}));
+    }).catch(failure=>{
+      if(active){setSearchPartners(false);setError(getErrorMessage(failure));}
+    });
+    return ()=>{active=false;};
+  },[companyId,cursors.partners,searchPartners]);
+
   function changed() { setPaidConfirmed(false); setJob(null); setConfirmed(false); setError(''); setErrorLocation(undefined); attempt.current = crypto.randomUUID(); }
   function edit(index: number, patch: Partial<Line>) { changed(); setLines(current => current.map((line, i) => i === index ? { ...line, ...patch } : line)); setActive(index); }
   async function run(action: () => Promise<void>) {
@@ -251,7 +270,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
     <input type="checkbox" required checked={allowNewPartners} onChange={e => { changed(); setAllowNewPartners(e.target.checked); }} />
     입력한 거래처를 이 회사에 저장하고 재사용합니다.
   </label>;
-  const moreMasters = <div className="erp-actions">{(['warehouses', 'partners'] as const).filter(kind => cursors[kind]).map((kind, i) => <button key={kind} type="button" className="wf-btn" disabled={busy || done} onClick={() => void run(() => more(kind))}>{({ warehouses: '창고', partners: '거래처' })[kind]} 선택목록 더 보기<span className="erp-sr-only"> {i}</span></button>)}</div>;
+  const moreMasters = <div className="erp-actions">{(['warehouses'] as const).filter(kind => cursors[kind]).map((kind, i) => <button key={kind} type="button" className="wf-btn" disabled={busy || done} onClick={() => void run(() => more(kind))}>{({ warehouses: '창고', partners: '거래처' })[kind]} 선택목록 더 보기<span className="erp-sr-only"> {i}</span></button>)}</div>;
 
   function selectPartner(id: string) {
     changed();
@@ -329,7 +348,9 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
             <div className="erp-form-fields" style={{ marginBottom: '14px' }}>
               <label className="wf-field"><span>거래일 *</span><input ref={node => { controls.current.date = node; }} className="wf-input" type="date" required value={date} onChange={e => { changed(); setDate(e.target.value); }} /></label>
               <label className="wf-field"><span>{direction} 창고 *</span><select ref={node => { controls.current.warehouseId = node; }} className="wf-input" required value={warehouseId} onChange={e => { changed(); setWarehouseId(e.target.value); }}><option value="">창고 선택</option>{warehouses.filter(row => row.active).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
-              <label className="wf-field"><span>거래처 *</span><select ref={node => { controls.current.partnerId = node; }} className="wf-input" required value={partnerId} onChange={e => selectPartner(e.target.value)}><option value="">거래처 선택</option><option value="NEW">새 거래처 입력</option>{partners.filter(row => row.active && (direction !== '출고' || row.type !== 'SUPPLIER')).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
+              <ErpPartnerPicker rows={partners.filter(row=>row.active&&(direction!=='출고'||row.type!=='SUPPLIER'))}
+                value={partnerId} onSelect={selectPartner} input={node=>{controls.current.partnerId=node;}}
+                more={!!cursors.partners} loading={searchPartners} loadMore={()=>setSearchPartners(true)}/>
               {direction === '출고' && (
                 <label className="wf-field">
                   <span>출고 결제방식 *</span>
@@ -527,7 +548,9 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
             <fieldset className="erp-form-fields" disabled={busy || done}>
               <label className="wf-field"><span>거래일 *</span><input ref={node => { controls.current.date = node; }} className="wf-input" type="date" required value={date} onChange={e => { changed(); setDate(e.target.value); }} /></label>
               <label className="wf-field"><span>{direction} 창고 *</span><select ref={node => { controls.current.warehouseId = node; }} className="wf-input" required value={warehouseId} onChange={e => { changed(); setWarehouseId(e.target.value); }}><option value="">창고 선택</option>{warehouses.filter(row => row.active).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
-              <label className="wf-field"><span>거래처 *</span><select ref={node => { controls.current.partnerId = node; }} className="wf-input" required value={partnerId} onChange={e => selectPartner(e.target.value)}><option value="">거래처 선택</option><option value="NEW">새 거래처 입력</option>{partners.filter(row => row.active && (direction !== '출고' || row.type !== 'SUPPLIER')).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
+              <ErpPartnerPicker rows={partners.filter(row=>row.active&&(direction!=='출고'||row.type!=='SUPPLIER'))}
+                value={partnerId} onSelect={selectPartner} input={node=>{controls.current.partnerId=node;}}
+                more={!!cursors.partners} loading={searchPartners} loadMore={()=>setSearchPartners(true)}/>
               {direction === '입고' && <label className="wf-field"><span>금액 기준 (단가·총액 공통) *</span><select aria-label="금액 기준" className="wf-input" value={priceBasis} onChange={e => { changed(); setPriceBasis(e.target.value); }}><option>세금별도</option><option>세금포함</option></select></label>}
               {partnerId === 'NEW' && <>{(['code', 'name', 'country', 'registrationNumber'] as const).map((key, i) => <label className="wf-field" key={key}><span>{['거래처 코드', '거래처명 *', '국가코드 *', '사업자 등록번호'][i]}</span><input className="wf-input" placeholder={key === 'code' ? '비워 두면 자동 배정' : undefined} required={key === 'name' || key === 'country'} maxLength={[60, 120, 2, 80][i]} value={newPartner[key]} onChange={e => { changed(); setNewPartner(current => ({ ...current, [key]: e.target.value })); }} /></label>)}</>}
               {purchaseFields}

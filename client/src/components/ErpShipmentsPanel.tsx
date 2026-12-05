@@ -27,7 +27,7 @@ export function ErpShipmentsPanel({companyId,initialDocumentNo='',onFinance}:{co
   const [posting,setPosting]=useState(false),[stale,setStale]=useState(false);
   const [fullReturn,setFullReturn]=useState(false),[restored,setRestored]=useState<Correction['rows']>([]);
   const [returnResult,setReturnResult]=useState<ReturnSettlement|null>(null);
-  const [tab,setTab]=useState<'PAYMENT'|'RETURN'|'RECOVERY'|'STATEMENT'|'DETAIL'>('PAYMENT'),[returnRow,setReturnRow]=useState<ShipmentLine|null>(null);
+  const [tab,setTab]=useState<'PAYMENT'|'RETURN'|'RECOVERY'|'STATEMENT'|'DETAIL'>('DETAIL'),[returnRow,setReturnRow]=useState<ShipmentLine|null>(null);
   const [busy,setBusy]=useState(false),[loadingDetail,setLoadingDetail]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const live=useRef(true),lock=useRef(false),selection=useRef(''),query=useRef(filters),detailEpoch=useRef(0),listEpoch=useRef(0),heading=useRef<HTMLHeadingElement>(null);
   useEffect(()=>{live.current=true;let active=true;const epoch=++listEpoch.current;void api.shipments(companyId,query.current).then(r=>{if(active&&listEpoch.current===epoch){setList(r);const match=r.rows.find(row=>row.documentNo===initialDocumentNo);if(match)setSelected(match.id);}}).catch(e=>{if(active&&listEpoch.current===epoch)setError(getErrorMessage(e));});return()=>{active=false;live.current=false;};},[companyId,initialDocumentNo]);
@@ -62,7 +62,7 @@ export function ErpShipmentsPanel({companyId,initialDocumentNo='',onFinance}:{co
           <small>{row.recoveryCredit?'미지급 환불 '+money(row.recoveryCredit,row.currency)+(row.currency==='KRW'?'원':' '+row.currency):'수금 상태 · '+(statuses[row.paymentStatus]||row.paymentStatus)}</small>
           <b>거래명세표 발행·출력 →</b>
         </Link>
-        <button type="button" className="wf-btn erp-shipment-choice" disabled={busy||posting} aria-label={row.documentNo+' 상세 보기'} aria-pressed={selected===row.id} onClick={()=>{setSelected(row.id);setTab('PAYMENT');}}>상세 보기 · 반품·환불·수금</button></article>)}</div>
+        <button type="button" className="wf-btn erp-shipment-choice" disabled={busy||posting} aria-label={row.documentNo+' 상세 보기'} aria-pressed={selected===row.id} onClick={()=>{setSelected(row.id);setTab('DETAIL');}}>상세 보기 · 반품·환불·수금</button></article>)}</div>
       {list&&!list.rows.length&&<p>조회 조건에 맞는 출고 문서가 없습니다.</p>}
       {list?.nextOffset!=null&&<button className="wf-btn" disabled={busy||posting} onClick={()=>void run(async()=>{const r=await api.shipments(companyId,query.current,list.nextOffset!,list.snapshot);if(live.current)setList({...r,rows:[...list.rows,...r.rows]});})}>출고 문서 더 보기</button>}
     </section>

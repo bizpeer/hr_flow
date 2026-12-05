@@ -46,6 +46,15 @@ function ProfileEditor({ meta, busy, save, changed }: { meta: DocumentMeta; busy
   </details>;
 }
 
+function StatementPreview({preview}:{preview:NonNullable<TradeDocument['preview']>}) {
+  return <>
+      <p>{preview.branding.companyName} → {preview.buyer.name} · {preview.issueDate}</p>
+      <div className="erp-table-scroll" tabIndex={0} role="region" aria-label="발행 품목 가로 스크롤"><table className="erp-table"><thead><tr><th>품목</th><th>수량</th><th>공급가액</th><th>세액</th></tr></thead><tbody>{preview.rows.map(row => <tr key={row.rowNo}><td>{row.description}<small className="erp-cell-note">{row.code} · {row.specification}</small></td><td>{row.quantityScaled / 10000} {row.unit}</td><td>{money(row.supplyMinor, preview.currency)}</td><td>{money(row.taxMinor, preview.currency)}</td></tr>)}</tbody></table></div>
+      <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{preview.branding.bankDetails||'등록된 입금계좌가 없습니다.'}</p>
+      <p className="erp-document-total">합계 {money(preview.totals.totalMinor, preview.currency)}</p>
+  </>;
+}
+
 function DraftEditor({ companyId, document, items, partners, busy, onSave, onIssue, onPdf, onDirty, moreItems, morePartners, initialSource, lockedSource }: {
   lockedSource?: boolean; companyId: string; document: TradeDocument; items: ErpRecord[]; partners: ErpRecord[]; busy: boolean;
   onSave: (value: DocumentInput) => void; onIssue: () => void; onPdf: () => void; onDirty: (value: boolean) => void;
@@ -113,10 +122,7 @@ function DraftEditor({ companyId, document, items, partners, busy, onSave, onIss
     <p className="erp-form-note">초안 저장과 PDF 발행은 재고를 변경하지 않습니다. 거래명세표 금액은 선택한 확정 출고 수량에 따라 계산됩니다.</p>
     <div className="erp-actions"><button className="wf-btn wf-btn-primary" disabled={disabled || !form.lines.length}>초안 저장·금액 확인</button></div>
     {preview && !dirty && <div className="erp-document-preview" aria-label="발행 내용 확인"><h3>발행 내용 확인</h3>
-      <p>{preview.branding.companyName} → {preview.buyer.name} · {preview.issueDate}</p>
-      <div className="erp-table-scroll" tabIndex={0} role="region" aria-label="발행 품목 가로 스크롤"><table className="erp-table"><thead><tr><th>품목</th><th>수량</th><th>공급가액</th><th>세액</th></tr></thead><tbody>{preview.rows.map(row => <tr key={row.rowNo}><td>{row.description}<small className="erp-cell-note">{row.code} · {row.specification}</small></td><td>{row.quantityScaled / 10000} {row.unit}</td><td>{money(row.supplyMinor, preview.currency)}</td><td>{money(row.taxMinor, preview.currency)}</td></tr>)}</tbody></table></div>
-      <p style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{preview.branding.bankDetails||'인쇄할 입금계좌가 없습니다. 필요하면 공급자 설정에 저장한 뒤 초안을 다시 저장해 주세요.'}</p>
-      <p className="erp-document-total">합계 {money(preview.totals.totalMinor, preview.currency)}</p>
+      <StatementPreview preview={preview}/>
       <p className="erp-form-note">{preview.branding.sealRegistered ? `등록 인감 ${preview.branding.sealWidthMm} × ${preview.branding.sealHeightMm}mm를 발행본에 사용합니다.` : '회사 서류 템플릿에 법인 인감을 등록한 뒤 초안을 다시 저장해 주세요.'}</p>
       <label className="erp-active-field"><input type="checkbox" checked={confirmed} disabled={disabled} onChange={event => setConfirmed(event.target.checked)} />거래처·금액·등록 인감을 확인했습니다.</label>
       <div className="erp-actions"><button type="button" className="wf-btn" disabled={disabled} onClick={onPdf}>초안 PDF 미리보기</button><button type="button" className="wf-btn wf-btn-primary" disabled={disabled || !confirmed || !preview.branding.sealRegistered} onClick={onIssue}>발행 확정</button></div>
@@ -125,6 +131,13 @@ function DraftEditor({ companyId, document, items, partners, busy, onSave, onIss
 }
 
 export function ErpDocumentsPanel({ companyId, initialSourceDocumentNo = '', initialDraftId = '', embedded = false,returnWorkflow=false }: { companyId: string; initialSourceDocumentNo?: string; initialDraftId?:string; embedded?: boolean;returnWorkflow?:boolean }) {
+  const editor=useRef<HTMLElement>(null);
+  const [opened,setOpened]=useState(0);
+  useEffect(()=>{
+    if(!opened)return;
+    editor.current?.focus({preventScroll:true});
+    editor.current?.scrollIntoView({block:'start'});
+  },[opened]);
   const [profileDirty,setProfileDirty]=useState(false);
   const [initialSource, setInitialSource] = useState<SourceDocument | null>(null);
   const [meta, setMeta] = useState<DocumentMeta | null>(null), [documents, setDocuments] = useState<TradeDocument[]>([]), [cursor, setCursor] = useState<DocumentCursor | null>(null);
@@ -171,7 +184,7 @@ export function ErpDocumentsPanel({ companyId, initialSourceDocumentNo = '', ini
   }
   return <div className="erp-documents" aria-busy={busy}>
     <section className="wf-panel erp-document-intro"><div className="erp-list-head"><div><h2 className="wf-section-title">거래서류 발행</h2><p className="wf-muted">회사 인감과 발행 당시의 거래 내용을 PDF로 보관합니다.</p></div><button className="wf-btn" disabled={busy} aria-label="거래서류 새로고침" onClick={() => void run(async () => { const m = await api.meta(companyId); if (live.current) setMeta(m); await refresh(); })}><RefreshCw size={16} /></button></div>
-      <div className="erp-actions"><button className="wf-btn wf-btn-primary" disabled={busy} onClick={()=>{const next=blank(companyId,'STATEMENT');next.input!.sourceDocumentNo=initialSourceDocumentNo;select(next);setNotice('');}}><FilePlus2 size={16}/>거래명세표 작성</button>
+      <div className="erp-actions"><button className="wf-btn wf-btn-primary" disabled={busy} onClick={()=>{const next=blank(companyId,'STATEMENT');next.input!.sourceDocumentNo=initialSourceDocumentNo;select(next);setOpened(n=>n+1);setNotice('');}}><FilePlus2 size={16}/>거래명세표 작성</button>
         {initialSourceDocumentNo&&!embedded&&<Link className="wf-btn" to={'/erp?menu=sales&view=shipments&source='+encodeURIComponent(initialSourceDocumentNo)}>출고 문서로 돌아가기</Link>}
       </div>
       {meta && !meta.canIssue && <p className="erp-notice">발행하려면 <Link to="/documents">회사 서류 템플릿</Link>에 회사명·주소·대표자·법인 인감을 등록해 주세요.</p>}
@@ -179,13 +192,13 @@ export function ErpDocumentsPanel({ companyId, initialSourceDocumentNo = '', ini
     {error && <p role="alert" tabIndex={-1} ref={errorRef} className="erp-error">{error}</p>}{notice && <p role="status" className="erp-success">{notice}</p>}
     {meta && <ProfileEditor key={meta.profile.version} meta={meta} busy={busy} changed={setProfileDirty} save={value => void run(async () => { await api.saveProfile(companyId, value); const next = await api.meta(companyId); if (live.current) { setProfileDirty(false); setMeta(next); setNotice('공급자 출력 설정을 저장했습니다. 기존 초안은 다시 저장해 주세요.'); } })} />}
     {profileDirty&&<p role="status" className="erp-notice">입금계좌·공급자 설정을 저장하거나 입력을 취소한 뒤 초안을 확인해 주세요.</p>}
-    {selected?.kind==='STATEMENT' && <section className="wf-panel erp-document-editor" aria-label="거래서류 편집"><div className="erp-list-head"><div><h2 className="wf-section-title">{labels[selected.kind]} · {statusLabel[selected.status]}</h2><p className="wf-muted">{selected.number || '발행 시 번호 자동 부여'}{selected.replacesNumber && ` · 정정 ${selected.edition}차 / 원본 ${selected.replacesNumber}`}</p></div><button className="wf-btn" disabled={busy} onClick={() => setSelected(null)}>닫기</button></div>
-      {selected.status === 'DRAFT' ? <DraftEditor key={`${selected.id}:${selected.revision}`} companyId={companyId} lockedSource={!!initialSourceDocumentNo} document={selected} items={items} partners={partners} busy={busy||profileDirty} initialSource={initialSource}
+    {selected?.kind==='STATEMENT' && <section ref={editor} tabIndex={-1} style={{scrollMarginTop:96}} className="wf-panel erp-document-editor" aria-label="거래서류 편집"><div className="erp-list-head"><div><h2 className="wf-section-title">{labels[selected.kind]} · {statusLabel[selected.status]}</h2><p className="wf-muted">{selected.number || '발행 시 번호 자동 부여'}{selected.replacesNumber && ` · 정정 ${selected.edition}차 / 원본 ${selected.replacesNumber}`}</p></div><button className="wf-btn" disabled={busy} onClick={() => setSelected(null)}>닫기</button></div>
+      {selected.status === 'DRAFT' ? <DraftEditor key={`${selected.id}:${selected.revision}:${opened}`} companyId={companyId} lockedSource={!!initialSourceDocumentNo} document={selected} items={items} partners={partners} busy={busy||profileDirty} initialSource={initialSource}
         onDirty={setDirty} onSave={input => void run(() => result(api.save(companyId, selected.id, selected.revision, input), '초안을 저장했습니다. 금액을 확인한 뒤 발행해 주세요.'))}
         onIssue={() => void run(() => result(api.issue(companyId, selected), '발행이 완료되었습니다. PDF를 내려받을 수 있습니다.'))} onPdf={() => void run(() => download(selected, true))}
         moreItems={itemCursor ? () => void run(async () => { const next = await erpService.list(companyId, 'items', '', 'name', itemCursor); if (live.current) { setItems(current => [...current, ...next.records]); setItemCursor(next.nextCursor); } }) : undefined}
         morePartners={partnerCursor ? () => void run(async () => { const next = await erpService.list(companyId, 'partners', '', 'name', partnerCursor); if (live.current) { setPartners(current => [...current, ...next.records]); setPartnerCursor(next.nextCursor); } }) : undefined} /> : <div className="erp-document-issued">
-        <p><strong>{selected.buyerName}</strong> · {selected.issueDate} · 합계 {money(selected.totalMinor, selected.currency)}</p>
+        {selected.preview?<div className="erp-document-preview"><h3>거래명세표 미리보기</h3><StatementPreview preview={selected.preview}/></div>:<p><strong>{selected.buyerName}</strong> · {selected.issueDate} · 합계 {money(selected.totalMinor, selected.currency)}</p>}
         <p className="erp-form-note">발행본과 재고 처리는 별개입니다. 문서 취소·정정·재다운로드로 입출고 원장이 바뀌지 않습니다.</p>
         {selected.status === 'CANCELLED' && <p className="erp-notice">취소된 문서입니다. {selected.cancelReason} · {selected.cancelledAt.slice(0, 10)}<br />PDF는 취소 전 발행 원본이며, 유효한 문서로 사용하지 마세요.</p>}
         <button className="wf-btn wf-btn-primary" disabled={busy} onClick={() => void run(() => download(selected))}><Download size={16} />{selected.status === 'CANCELLED' ? '취소된 원본 PDF 내려받기' : selected.pdfReady ? '발행 PDF 내려받기' : 'PDF 생성·내려받기'}</button>
@@ -209,7 +222,7 @@ export function ErpDocumentsPanel({ companyId, initialSourceDocumentNo = '', ini
       </div>}
       {dirty && <p className="erp-form-note">저장하지 않은 변경사항이 있습니다.</p>}
     </section>}
-    <section className="wf-panel" aria-label="거래서류 목록"><div className="erp-list-head"><h2 className="wf-section-title">초안·발행 내역</h2></div><div className="erp-table-scroll" tabIndex={0} role="region" aria-label="거래서류 목록 가로 스크롤"><table className="erp-table erp-document-list"><thead><tr><th>문서번호·종류</th><th>거래처</th><th>발행일</th><th>합계</th><th>상태</th><th>열기</th></tr></thead><tbody>{documents.filter(doc=>doc.kind==='STATEMENT').map(doc => <tr key={doc.id}><td>{doc.number || '번호 미부여'}<small className="erp-cell-note">{labels[doc.kind]}{doc.edition > 1 ? ` · 정정 ${doc.edition}차` : ''}</small></td><td>{doc.buyerName || '초안 작성 중'}</td><td>{doc.issueDate}</td><td className="erp-number">{money(doc.totalMinor, doc.currency)}</td><td>{statusLabel[doc.status]}</td><td><button className="wf-btn" disabled={busy} aria-label={`${doc.number || labels[doc.kind]} 열기`} onClick={() => void run(async () => { const loaded = await api.get(companyId, doc.id); if (live.current) select(loaded.document); })}>열기</button></td></tr>)}</tbody></table></div>
+    <section className="wf-panel" aria-label="거래서류 목록"><div className="erp-list-head"><h2 className="wf-section-title">초안·발행 내역</h2></div><div className="erp-table-scroll" tabIndex={0} role="region" aria-label="거래서류 목록 가로 스크롤"><table className="erp-table erp-document-list"><thead><tr><th>문서번호·종류</th><th>거래처</th><th>발행일</th><th>합계</th><th>상태</th><th>열기</th></tr></thead><tbody>{documents.filter(doc=>doc.kind==='STATEMENT').map(doc => <tr key={doc.id}><td>{doc.number || '번호 미부여'}<small className="erp-cell-note">{labels[doc.kind]}{doc.edition > 1 ? ` · 정정 ${doc.edition}차` : ''}</small></td><td>{doc.buyerName || '초안 작성 중'}</td><td>{doc.issueDate}</td><td className="erp-number">{money(doc.totalMinor, doc.currency)}</td><td>{statusLabel[doc.status]}</td><td><button className="wf-btn" disabled={busy} aria-label={`${doc.number || labels[doc.kind]} 열기`} onClick={() => void run(async () => { if(dirty&&!window.confirm('저장하지 않은 초안 변경을 버리고 문서를 여시겠습니까?'))return; const loaded = await api.get(companyId, doc.id); if (live.current) {select(loaded.document);setOpened(n=>n+1);} })}>열기</button></td></tr>)}</tbody></table></div>
       {!documents.some(doc=>doc.kind==='STATEMENT') && <p className="erp-empty">저장된 거래서류가 없습니다.</p>}{cursor && <div className="erp-more"><button className="wf-btn" disabled={busy} onClick={() => void run(async () => { const next = await api.list(companyId, cursor, initialSourceDocumentNo || undefined); if (live.current) { setDocuments(current => [...current, ...next.documents]); setCursor(next.cursor); } })}>발행 내역 더 보기</button></div>}
     </section>
   </div>;
