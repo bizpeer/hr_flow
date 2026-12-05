@@ -10,7 +10,10 @@ test('five daily menus retain all existing work in permission-aware groups',()=>
     const route=erpRoute(erpPath(task.view,menu.id).split('?')[1],access);
     assert.equal(route.denied,!task.allow(access));assert.equal(route.menu,menu.id);assert.equal(route.view,task.view);
   }
-  assert.equal(erpDefaultView('inbound','OUTBOUND'),'report');assert.equal(erpDefaultView('sales','INBOUND'),'report');
+  assert.equal(erpDefaultView('inbound','OUTBOUND'),undefined);assert.equal(erpDefaultView('sales','INBOUND'),undefined);
+  assert.deepEqual(erpTasks.inbound.map(t=>t.view),['inbound','purchases','suppliers']);
+  assert.equal(erpRoute('?menu=sales&view=report','VIEW').menu,'stock');
+  assert.equal(erpRoute('?menu=inbound&view=purchases','OUTBOUND').denied,true);
   assert.equal(erpDefaultView('dashboard','MANAGER'),'today');assert.equal(erpDefaultView('receivables','VIEW'),undefined);
 });
 test('legacy notification links, source documents and forbidden deep links retain their scope',()=>{

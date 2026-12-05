@@ -61,6 +61,36 @@ test('aging counts UTC calendar days across leap years and omits future financia
   const r=settlementReport(data,'2024-03-01');assert.deepEqual(r.totals,[{currency:'USD',balance:135,refundDue:0}]);assert.equal(r.documents[0].overdueDays,2);assert.equal(r.documents[0].overdueAmount,135);assert.equal(settlementReport(data,'2024-03-02').documents[0].overdueAmount,100);
 });
 test('receivables, bundles and customer custody remain atomic and tenant-scoped',async t=>{try{
+  await t.test('trade edits reconcile inventory, tax, receivables and payables exactly once',async()=>{
+    await reset();
+    const filters={from:'2026-01-01',to:'2026-11-12',partner:'uye',item:'반품'};
+    const purchases=async()=>(await corrections(req({action:'purchases',filters}))).rows;
+    const payable=async()=>(await finance(req({action:'supplierReport'}))).rows[0].balance;
+    const shipments=async(item='')=>(await finance(req({action:'shipmentList',from:filters.from,to:filters.to,item,recent:true}))).rows;
+    const stock=async(q,v)=>{const [r]=await records('erpInventory');assert.deepEqual([r.quantity,r.value],[q,v]);};
+    async function edit(type,sourceId,expected,quantity,price){
+      const input={type,sourceId,date:'2026-11-12',reason:'거래 변경 검증',target:{expected,quantity,price}};
+      const j=(await corrections(req({action:'preview',id:'edit-'+(++seq),input}))).correction;
+      await commit(corrections,j);assert.equal((await commit(corrections,j)).idempotent,true);
+    }
+    const [p]=await purchases();assert.equal(p.total,1100);
+    await edit('PURCHASE_RETURN',p.id,'10','12','120');
+    await stock(12,1440);assert.equal(await payable(),1584);
+    const [next]=await purchases();assert.equal(next.remaining,12);
+    await edit('PURCHASE_RETURN',next.id,'12','10','120');
+    await stock(10,1200);assert.equal(await payable(),1320);
+    const [sale]=await post('출고',[line('PART','4','300')]);
+    await edit('SALES_RETURN',sale.id,'4','2','300');
+    await stock(8,960);assert.equal((await shipments('반품'))[0].balance,660);assert.equal((await shipments('absent')).length,0);
+    await edit('SALES_RETURN',sale.id,'2','3','400');
+    await stock(7,840);const [s]=await shipments();assert.equal(s.balance,1320);
+    const detail=await finance(req({action:'shipmentDetail',documentId:s.id}));
+    assert.equal(detail.rows.length,1);
+    await edit('SALES_RETURN',detail.rows[0].id,'3','0','400');
+    await stock(10,1200);assert.equal((await shipments())[0].balance,0);
+    await edit('PURCHASE_RETURN',next.id,'10','0','120');
+    await stock(0,0);assert.equal(await payable(),0);
+  });
   await t.test('shipment filters track quantities, free lines, linked refunds and reversals independently',async()=>{
     await reset();await post('입고',[line('PART2','5','40')]);
     const rows=await post('출고',[line('PART','2','100'),line('PART2','1','0',{notes:'무상 증정'})]);

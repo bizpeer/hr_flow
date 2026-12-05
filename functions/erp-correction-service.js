@@ -6,10 +6,14 @@ const M = require('./erp-ledger-model');
 const { custodyContext } = require('./erp-custody-model');
 const TYPES = ['CANCEL','SALES_RETURN','PURCHASE_RETURN','COUNT','VALUE','TRANSFER'];
 function inputOf(value) {
-  M.exactObject(value, ['type','date','reason','sourceId','itemId','warehouseId','quantity','value','allocations','fullReturn']);
+  M.exactObject(value, ['type','date','reason','sourceId','itemId','warehouseId','quantity','value','allocations','fullReturn','target']);
   if (!TYPES.includes(value.type)) fail('invalid-argument', '취소·반품·조정 유형을 선택해 주세요.');
   const result = { type: value.type, date: M.date(value.date), reason: M.text(value.reason, '처리 사유', 500, true) };
   if (result.reason.length < 3) fail('invalid-argument', '처리 사유를 3자 이상 입력해 주세요.');
+  if(value.target!==undefined){
+    if(!['SALES_RETURN','PURCHASE_RETURN'].includes(value.type)||value.fullReturn||value.quantity!==undefined)fail('invalid-argument','변경 후 수량과 단가만 입력하세요.');
+    result.target=require('./erp-trade-edit').targetInput(value.target);
+  }
   if (value.fullReturn !== undefined) {
     if (value.fullReturn !== true || value.type !== 'SALES_RETURN' || value.quantity !== undefined)
       fail('invalid-argument','전체 반품은 출고 문서에만 적용하며 수량은 서버에서 계산합니다.');
@@ -39,7 +43,7 @@ function inputOf(value) {
   } else {
     result.sourceId = master.identifier(value.sourceId);
     if (value.itemId || value.warehouseId || value.value != null && value.value !== '') fail('invalid-argument', '원거래의 품목·창고·금액은 서버에서 결정합니다.');
-    if (value.type !== 'CANCEL' && !result.fullReturn) {
+    if (value.type !== 'CANCEL' && !result.fullReturn && !result.target) {
       result.quantityScaled = M.decimal(value.quantity, 4, '반품 수량', 1e12);
       if (!result.quantityScaled) fail('invalid-argument', '반품 수량은 0보다 커야 합니다.');
     } else if (value.quantity != null && value.quantity !== '') fail('invalid-argument', '취소는 문서 전체를 반대로 기록합니다.');
@@ -118,7 +122,7 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
         item: item.data(), virtual: item.data().itemType === 'BUNDLE', warehouse: warehouse.data(), beforeQuantityScaled: quantityScaled, beforeValue: value, quantityScaled, value, openingImportId: data?.openingImportId || null };
       balances.set(key, result); return result;
     }
-    let sources = [];
+    let sources = [],replace=false;
     if (input.sourceId) {
       const source = await read(parent.collection('erpMovements').doc(input.sourceId));
       if (!source.exists) fail('not-found', '원거래를 찾을 수 없습니다.');
@@ -126,6 +130,7 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
       if (original.operationType?.startsWith('CUSTODY_')) fail('failed-precondition', '보관·차용 탭에서 해당 처리를 취소해 주세요.');
       if (original.operationType === 'OPENING_CONFIRM') fail('failed-precondition','이관 원가 확정 이력은 보존합니다. 수량은 실사조정, 원가는 금액조정에서 바로잡아 주세요.');
       if (input.type === 'CANCEL') {
+        if(original.replacedBy||original.replacesMovementId)fail('failed-precondition','변경된 거래는 최신 입출고 내역에서 수정하세요.');
         if (original.operationType === 'CANCEL') fail('failed-precondition', '취소 역거래는 다시 취소할 수 없습니다. 재고 조정을 사용해 주세요.');
         const field = original.type === 'OPENING' ? 'importId' : original.type === 'CORRECTION' ? 'operationId' : 'documentNo';
         if (typeof original[field] !== 'string' || !original[field]) fail('failed-precondition', '원거래 문서 연결을 확인해 주세요.');
@@ -167,6 +172,20 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
         for(const sale of originals){
           master.verifyTenant(sale,companyId);
           let qty=input.quantityScaled;
+          if(input.target){
+            if(sale.repaymentIds?.length)fail('failed-precondition','자동 차용 반환이 연결된 입고입니다. 반환 내역을 먼저 확인하세요.');
+            const usage=await link(sale.id),left=sale.quantityScaled-usage.returnedQuantityScaled;
+            if(usage.cancelledBy||!left||left!==input.target.expected)fail('failed-precondition','거래가 변경되었습니다. 다시 조회하세요.');
+            const target=input.target;
+            replace=target.quantity>left||target.quantity>0&&target.price!==sale.priceScaled;
+            if(replace&&(['HOLD','BORROW'].includes(sale.stockMode)||sale.repaymentIds?.length))fail('failed-precondition','보관·차용 연결 거래의 증량·단가 변경은 보관 내역을 먼저 정리해 주세요.');
+            if(replace){
+              const group=await tx.get(parent.collection('erpMovements').where('documentNo','==',sale.documentNo).limit(201));
+              if(group.size+1+(sale.bundle?.length||0)>200)fail('resource-exhausted','거래 행 한도를 초과합니다.');
+            }
+            qty=replace?left:left-target.quantity;
+            if(!qty)fail('invalid-argument','수량 또는 단가를 변경하세요.');
+          }
           if(input.fullReturn){
             if(sale.direction!=='출고'||sale.partnerId!==original.partnerId||sale.currency!==original.currency||sale.importId!==original.importId)
               fail('failed-precondition','같은 출고 문서의 거래처·통화·원장을 확인해 주세요.');
@@ -175,7 +194,7 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
             if(usage.cancelledBy||qty===0)continue;
             if(!Number.isSafeInteger(qty)||qty<0)fail('failed-precondition','반품 가능 수량을 확인해 주세요.');
           }
-          sources.push(input.fullReturn?{...sale,requestedReturnQuantityScaled:qty}:sale);
+          sources.push(input.fullReturn||input.target?{...sale,requestedReturnQuantityScaled:qty}:sale);
           if(sale.stockMode!=='BUNDLE')continue;
           if(!Array.isArray(sale.bundle)||!sale.bundle.length)fail('failed-precondition','판매 당시 조합 구성을 확인해 주세요.');
           for(const part of sale.bundle){
@@ -213,14 +232,18 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
         reason: input.reason, createdAt: job.createdAt, createdBy: job.createdBy, ...extra });
       Object.assign(stock, after);
     }
+    // Post the replacement purchase before removing its predecessor so units already
+    // consumed do not cause a fictitious negative intermediate stock balance.
+    if(replace&&input.type==='PURCHASE_RETURN')await require('./erp-trade-edit').replacement({job,rows,sources,balance,link,order});
     for (const source of sources) {
       const usage = await link(source.id), stock = await balance(source.itemId, source.warehouseId);
       if (usage.cancelledBy) fail('failed-precondition', '이미 취소한 원거래입니다.');
       if (input.type === 'CANCEL') {
         if (usage.returnedQuantityScaled) fail('failed-precondition', '이미 반품이 연결된 원거래는 전체 취소할 수 없습니다.');
+        if(source.replacedBy||source.replacesMovementId)fail('failed-precondition','수정된 거래는 최신 내역에서 변경하세요.');
         if (source.operationType === 'SALES_RETURN' || source.operationType === 'PURCHASE_RETURN') {
           const originalUsage = await link(source.sourceId);
-          if (originalUsage.cancelledBy || originalUsage.returnedQuantityScaled < source.returnQuantityScaled) fail('failed-precondition', '원거래의 누적 반품수량을 확인해 주세요.');
+          if (originalUsage.replacedBy || originalUsage.cancelledBy || originalUsage.returnedQuantityScaled < source.returnQuantityScaled) fail('failed-precondition', '원거래의 누적 반품수량을 확인해 주세요.');
           originalUsage.returnedQuantityScaled -= source.returnQuantityScaled;
           await custody.reverseSale(source,source.returnQuantityScaled,-source.effect.cogsKRW,-1);
         } else {
@@ -245,7 +268,7 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
           if (['BUNDLE','BORROW'].includes(source.stockMode)) { effect.outQuantityScaled = 0; effect.outValue = 0; }
           if (source.bundleParentId) { effect.salesKRW = 0; effect.cogsKRW = 0; }
           await custody.reverseSale(source,qty,cost);
-        } else { effect.inQuantityScaled = -qty; effect.inValue = -M.averageCost(stock.value, stock.quantityScaled, qty); }
+        } else { effect.inQuantityScaled = -qty; effect.inValue = input.target ? -refundKRW : -M.averageCost(stock.value, stock.quantityScaled, qty); }
         const unit = ['KRW','JPY'].includes(source.currency) ? 1 : 100;
         const refundSupply = M.allocation(Math.round(source.supply * unit), previous, qty, originalQty) / unit;
         const refundTax = M.allocation(Math.round(source.tax * unit), previous, qty, originalQty) / unit;
@@ -296,12 +319,22 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
       } else { effect.adjustValue = input.value - stock.value; if (!effect.adjustValue) fail('failed-precondition', '현재 장부금액과 같습니다.'); }
       await add(null, stock, effect);
     }
+    if(replace&&input.type==='PURCHASE_RETURN')rows[1].replacedBy=M.hash(['correction',job.id,1]);
+    if(replace&&input.type==='SALES_RETURN')await require('./erp-trade-edit').replacement({job,rows,sources,balance,link,order});
     if (!rows.length) fail('failed-precondition', '반영할 원장 행이 없습니다.');
     const settlement=await require('./erp-return-settlement').planReturnSettlement(tx,parent,job,rows);
     const fingerprint = M.hash({ input, state, readState, sources, rows, custody:custody.snapshot(),...(settlement?{settlement:settlement.fingerprint}:{}) });
     return { rows, balances, links, stateRef, state, documentRef, order, fingerprint, custody, settlement };
   }
   return async request => {
+    if(request.data?.action==='purchases'){
+      M.exactObject(request.data,['action','companyId','filters']);
+      return db.runTransaction(async tx=>{
+        const user=await context(request,tx);
+        require('./erp-governance').requireDirection(user,'입고');
+        return require('./erp-trade-edit').purchases(tx,db.collection('companies').doc(user.companyId),request.data.filters);
+      });
+    }
     const input = M.exactObject(request.data, ['action','companyId','id','input','fingerprint','warehouseId','cursor']);
     if (!['preview','commit','get','transferStock'].includes(input.action)) fail('invalid-argument', '지원하지 않는 처리입니다.');
     if (input.action !== 'preview' && input.input !== undefined || input.action !== 'commit' && input.fingerprint !== undefined) fail('invalid-argument', '처리에 맞는 요청 항목을 사용해 주세요.');

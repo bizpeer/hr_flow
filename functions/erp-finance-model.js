@@ -11,7 +11,7 @@ function salesEvents(rows) {
     if (seen.has(row.id) || seen.size > 5) fail('failed-precondition', '매출 역거래 연결을 확인해 주세요.');
     seen.add(row.id); let result = null;
     if (row.type === 'MOVEMENTS' && row.direction === '출고' && !row.bundleParentId) result = { partnerId: row.partnerId, partnerName: row.partnerName || '', currency: row.currency,
-      supply: minor(row.supply, row.currency), tax: minor(row.tax, row.currency), documentNo: row.documentNo, documentId: M.hash(master.normalize(row.documentNo)), saleDate: row.date, paymentTerms: row.paymentTerms || 'UNCONFIRMED' };
+      supply: minor(row.supply, row.currency), tax: minor(row.tax, row.currency), documentNo: row.documentNo, documentId: M.hash(master.normalize(row.documentNo)), saleDate: row.originalTradeDate||row.date, paymentTerms: row.paymentTerms || 'UNCONFIRMED' };
     if (row.type === 'CORRECTION' && row.sourceId && ['CANCEL','SALES_RETURN'].includes(row.operationType)) {
       const source = byId.get(row.sourceId); if (!source) fail('failed-precondition', '매출 원거래를 찾을 수 없습니다.');
       const original = amount(source, seen);

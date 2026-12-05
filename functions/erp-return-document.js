@@ -33,7 +33,21 @@ function createReturnDocument({db,now,context,record,refFor,sourceRows,usageRef,
         available.set(row.id,{quantityScaled:Math.min(old.quantityScaled,capacity),remaining});
       }
       if(!affected||available.size!==beforeRows.size)fail('failed-precondition','이 거래명세표에 연결된 반품·취소 내역을 확인해 주세요.');
-      const lines=previous.input.lines.flatMap(line=>{const quantity=available.get(line.sourceId)?.quantityScaled||0;return quantity?[{...line,quantity:String(quantity/10000)}]:[];});
+      const lines=previous.input.lines.flatMap(line=>{
+        let sourceId=line.sourceId,quantity=available.get(sourceId)?.quantityScaled||0;
+        const seen=new Set();
+        while(source.links.get(sourceId)?.replacedBy){
+          if(seen.has(sourceId))fail('failed-precondition','수정된 거래 연결을 확인하세요.');
+          seen.add(sourceId);sourceId=source.links.get(sourceId).replacedBy;
+        }
+        if(sourceId!==line.sourceId){
+          const current=source.rows.find(row=>row.id===sourceId),link=source.links.get(sourceId);
+          if(!current||!link)fail('failed-precondition','수정된 출고 내역을 확인하세요.');
+          const capacity=link.cancelledBy?0:Math.max(0,current.quantityScaled-link.returnedQuantityScaled-source.usages.get(sourceId).quantityScaled);
+          quantity=available.get(line.sourceId).remaining.quantityScaled?Math.min(beforeRows.get(line.sourceId).quantityScaled,capacity):capacity;
+        }
+        return quantity?[{...line,sourceId,quantity:String(quantity/10000)}]:[];
+      });
       const at=now().toISOString(),cancelled={...previous,status:'CANCELLED',cancelledRevision:previous.revision,revision:previous.revision+1,cancelReason:reason,
         cancelledAt:at,cancelledBy:user.uid,updatedAt:at,updatedBy:user.uid,returnRecovery:{id:ref.id,requestHash,cancelledOnly:!lines.length},...(lines.length?{replacementId:ref.id}:{})};
       const draft=lines.length?{companyId:parent.id,kind:'STATEMENT',status:'DRAFT',edition:previous.edition+1,

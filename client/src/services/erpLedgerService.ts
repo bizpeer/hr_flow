@@ -5,7 +5,8 @@ import { auth, functions } from '../firebase';
 import { useAuthStore } from '../store/authStore';
 
 export type CorrectionType = 'CANCEL' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'COUNT' | 'VALUE';
-export interface CorrectionInput { fullReturn?:true; type: CorrectionType; date: string; reason: string; sourceId?: string; itemId?: string; warehouseId?: string; quantity?: string; value?: string }
+export interface PurchaseRow {id:string;date:string;partnerName:string;code:string;name:string;warehouseName:string;unit:string;currency:string;price:number;priceBasis:string;taxType:string;remaining:number;total:number}
+export interface CorrectionInput { target?:{quantity:string;price:string;expected:string}; fullReturn?:true; type: CorrectionType; date: string; reason: string; sourceId?: string; itemId?: string; warehouseId?: string; quantity?: string; value?: string }
 export interface TransferInput { type: 'TRANSFER'; date: string; reason: string; warehouseId: string; allocations: { itemId: string; warehouseId: string; quantity: string }[] }
 export interface TransferStock { id: string; itemId: string; code: string; name: string; unit: string; active: boolean; quantity: number; value: number }
 export interface CorrectionRow { rowNo: number; name: string; code: string; warehouseName: string; transferWarehouseName?: string; unit: string; direction: string; sourceDocumentNo: string;
@@ -64,6 +65,7 @@ export const erpLedgerService = {
   meta: (companyId: string) => call<ReportMeta>(companyId, false, 'meta'),
   report: (companyId: string, filters: ReportFilters, view: 'summary' | 'detail', cursor?: ReportCursor) => call<ErpReport>(companyId, false, 'report', { filters, view, ...(cursor ? { cursor } : {}) }),
   export: (companyId: string, report: ErpReport) => call<ErpReport>(companyId, false, 'export', { filters: report.filters, view: report.view, revision: report.revision, snapshot: report.snapshot }),
+  purchases:(companyId:string,filters:{from:string;to:string;partner:string;item:string;offset:number})=>call<{rows:PurchaseRow[];more:boolean}>(companyId,true,'purchases',{filters}),
   transferStock: (companyId: string, warehouseId: string, cursor?: string) => call<{ records: TransferStock[]; nextCursor: string | null }>(companyId, true, 'transferStock', { warehouseId, ...(cursor ? { cursor } : {}) }),
   preview: (companyId: string, id: string, input: CorrectionInput | TransferInput) => call<{ correction: Correction }>(companyId, true, 'preview', { id, input }),
   commit: (companyId: string, job: Correction) => call<{ correction: Correction; idempotent: boolean; approvalRequested?: boolean; approvalId?: string }>(companyId, true, 'commit', { id: job.id, fingerprint: job.fingerprint }),

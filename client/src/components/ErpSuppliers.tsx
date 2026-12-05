@@ -102,8 +102,8 @@ export function ErpSuppliers({companyId}:{companyId:string}) {
           onSaved={notice=>{setFrom('');setTo(erpToday());setPartner(selected.row.partnerId);refresh(notice);}}/>}
         {!due.length?<p>남은 미지급금이 없습니다.</p>:<table className="erp-table" aria-label="미지급잔액">
           <thead><tr><th>거래처</th><th className="erp-number">남은 미지급금</th><th>지급</th></tr></thead>
-          <tbody>{due.map(r=><tr key={keyOf(r)}><td>{r.partnerName}<small className="erp-cell-note">{r.code}</small></td>
-            <td className="erp-number">{money(r.balance,r.currency)}</td>
+          <tbody>{due.map(r=><tr key={keyOf(r)}><td><button className="wf-btn" disabled={busy||!!selected||!r.snapshot} onClick={()=>start(r)}>{r.partnerName}</button></td>
+            <td className="erp-number"><button className="wf-btn" disabled={busy||!!selected||!r.snapshot} onClick={()=>start(r)}>{money(r.balance,r.currency)}</button></td>
             <td>{r.snapshot?<button className="wf-btn" disabled={busy||!!selected} onClick={()=>start(r)}>지급 등록</button>:'거래처 연결 필요'}</td></tr>)}</tbody>
         </table>}
       </section>

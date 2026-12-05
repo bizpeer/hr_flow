@@ -260,7 +260,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
         <option value="BANK">계좌이체</option><option value="CARD">카드</option><option value="CASH">현금</option><option value="OTHER">기타</option>
       </select></label>
       <label className="erp-active-field"><input type="checkbox" required checked={paidConfirmed} onChange={e=>{changed();setPaidConfirmed(e.target.checked);}}/>입고일에 부가세 포함 전액을 지급했습니다. 입고 확정 시 지급 기록을 함께 저장합니다.</label>
-    </>:<p className="wf-muted">미지급으로 등록합니다. 부분 지급이나 다른 날짜의 지급은 입고 → 매입대금·미지급금에서 등록하세요.</p>}
+    </>:<p className="wf-muted">미지급으로 등록합니다. 부분 지급이나 다른 날짜의 지급은 입고 → 미지급 대금에서 등록하세요.</p>}
   </>;
   const paidFields = direction === '출고' && paymentStatus === 'PAID' && <>
     <p className="wf-muted">출고일을 기준으로 입금완료를 기록하고 해당 출고 문서에 배분합니다.</p>
@@ -605,7 +605,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
       {!done && <><label className="erp-active-field"><input type="checkbox" disabled={busy || !job.preview.canCommit} checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />수량·단가·거래처와 재고 변동을 확인했습니다.</label><div className="erp-actions"><button className="wf-btn" disabled={busy} onClick={() => { changed(); title.current?.focus(); }}>입력 재검토</button><button className="wf-btn wf-btn-primary" disabled={busy || !job.preview.canCommit || !confirmed} onClick={() => void run(async () => {
         const expected = erpScope(companyId, 'operator'), result = await api.commit(companyId, job); if (live.current && erpScope(companyId, 'operator') === expected) setJob(result.import);
       })}>{direction} 확정</button></div></>}
-      {done && <><p role="status" className="erp-success">{direction}를 확정하고 회사 재고와 원장에 반영했습니다.</p><div className="erp-actions"><button className="wf-btn" onClick={onInventory}>갱신된 재고 확인</button>{isAdmin && direction === '출고' && onShipment && <button className="wf-btn wf-btn-primary" onClick={() => onShipment(job.preview.rows[0].documentNo)}>출고.반품등록으로 이동</button>}{isAdmin && direction === '출고' && <button className="wf-btn wf-btn-primary" onClick={() => onStatement(job.preview.rows[0].documentNo)}>이 출고로 거래명세표 작성</button>}</div><p className="wf-muted">판매반품은 출고.반품등록에서, 거래 취소는 입출고 총괄·원장에서 처리합니다. 같은 거래를 다시 입력하지 마세요.</p></>}
+      {done && <><p role="status" className="erp-success">{direction}를 확정하고 회사 재고와 원장에 반영했습니다.</p><div className="erp-actions"><button className="wf-btn" onClick={onInventory}>갱신된 재고 확인</button>{isAdmin && direction === '출고' && onShipment && <button className="wf-btn wf-btn-primary" onClick={() => onShipment(job.preview.rows[0].documentNo)}>출고확인/변경으로 이동</button>}{isAdmin && direction === '출고' && <button className="wf-btn wf-btn-primary" onClick={() => onStatement(job.preview.rows[0].documentNo)}>이 출고로 거래명세표 작성</button>}</div><p className="wf-muted">판매반품은 출고확인/변경에서, 거래 취소는 입출고 총괄·원장에서 처리합니다. 같은 거래를 다시 입력하지 마세요.</p></>}
     </section>}
     {busy && <p role="status">처리 중입니다. 잠시 기다려 주세요.</p>}
   </div>;
