@@ -109,6 +109,10 @@ module.exports = function versionBackup({ LEDGER_COLLECTIONS, cmp, digest, sha, 
             if (!Number.isSafeInteger(revision) || revision < 0) mismatch();
             maxMasterRevision = Math.max(maxMasterRevision, revision);
           }
+          if (collection === 'erpSupplierPayments') {
+            checks.supplierPayments ||= {count:0,digest:digest([])};
+            remember('supplierPayments',row);
+          }
           if (collection === 'erpInventory') {
             remember('inventory', row);
             if (top) {

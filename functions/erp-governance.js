@@ -46,8 +46,8 @@ async function checkCorrection(user, input, tx, parent) {
   if (!source.exists || source.data().companyId !== parent.id) fail('not-found','원거래를 찾을 수 없습니다.');
   requireDirection(user,source.data().direction);
 }
-const tracked = new Set(['erpItems','erpWarehouses','erpPartners','erpMovements','erpInventory','erpMovementLinks','erpDocuments','erpReceipts','erpSettlements','erpCustodyJobs','erpCustodyLots','erpIssuedDocuments','erpPrintSettings']);
-const timed = new Set(['erpMovements','erpReceipts','erpSettlements','erpDocuments','erpCustodyJobs','erpIssuedDocuments']);
+const tracked = new Set(['erpItems','erpWarehouses','erpPartners','erpMovements','erpInventory','erpMovementLinks','erpDocuments','erpSupplierPayments','erpReceipts','erpSettlements','erpCustodyJobs','erpCustodyLots','erpIssuedDocuments','erpPrintSettings']);
+const timed = new Set(['erpMovements','erpSupplierPayments','erpReceipts','erpSettlements','erpDocuments','erpCustodyJobs','erpIssuedDocuments']);
 
 // Buffer writes so closing, permissions, approval and append-only history are
 // checked in the SAME transaction as every existing ERP writer. Never wrap a

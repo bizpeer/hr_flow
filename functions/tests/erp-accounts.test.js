@@ -488,6 +488,58 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     d=await q('2026-11');assert.equal(d.partialMonth,false);assert.equal(d.asOf,'2026-11-30');assert.equal(d.currencies.find(r=>r.currency==='KRW').outstanding,440);assert.equal((await q('2026-12')).currencies.find(r=>r.currency==='KRW').outstanding,0);
     assert.equal((await dashboard('2026-10')).inventoryValue,1000);
   });
+  await t.test('supplier payments are atomic, independent of collections, and reconcile across closing dates',async()=>{
+    await reset();
+    const report=async()=> (await finance(req({action:'supplierReport'}))).rows[0];
+    const month=async()=> (await finance(req({action:'partnerMonth',month:'2026-11'}))).rows[0];
+    const first=await report(),before=await month();
+    assert.equal(first.balance,1100);
+    const postPayment=(row,id,patch={})=>({action:'supplierPost',id,snapshot:row.snapshot,input:{
+      partnerId:'buyer',currency:'KRW',type:'PAY',amount:'600',date:'2026-11-12',method:'BANK',notes:'PRIVATE-PAY',...patch}});
+    const input=postPayment(first,'pay1');
+    await reject(finance(req(input,'member')),'permission-denied');
+    await reject(finance(req(input,'foreign')),'permission-denied');
+    await reject(finance(req(postPayment(first,'future',{date:'2026-11-13'}))),'invalid-argument');
+    await reject(finance(req(postPayment(first,'fraction',{amount:'1.5'}))),'invalid-argument');
+    await reject(finance(req(postPayment(first,'early',{date:'2026-11-11'}))));
+    await reject(finance(req(postPayment(first,'over',{amount:'1101'}))));
+    const results=await Promise.allSettled([finance(req(input)),finance(req({...input,id:'pay2'}))]);
+    assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+    const id=results.find(r=>r.status==='fulfilled').value.id;
+    assert.equal((await finance(req({...input,id}))).idempotent,true);
+    assert.equal((await records('erpSupplierPayments')).length,1);
+    assert.equal((await records('erpReceipts')).length,0);
+    const row=await report(),m=await month();
+    assert.deepEqual([row.purchases,row.paid,row.balance,m.paid,m.payable,m.outstanding],[1100,600,500,600,500,0]);
+    const print={action:'partnerMonthExport',month:'2026-11',partnerId:'buyer',snapshot:before.snapshot,format:'DATA'};
+    await reject(finance(req(print)));
+    const out=await finance(req({...print,snapshot:m.snapshot}));
+    assert.deepEqual(out.sections[0].rows[0].slice(-4),[0,600,500,0]);
+    assert.equal(out.sections[2].rows.length,2);assert.ok(!JSON.stringify(out).includes('PRIVATE-PAY'));
+    const next=createErpFinanceService({db,now:()=>new Date('2026-12-01T00:00:00Z')});
+    const carried=(await next(req({action:'partnerMonth',month:'2026-12'}))).rows[0];
+    assert.deepEqual([carried.openingPayable,carried.paid,carried.payable],[500,0,500]);
+    const cancel={type:'CANCEL',sourceId:id,notes:'정정'};
+    await finance(req(postPayment(row,'undo',cancel)));
+    assert.equal((await report()).balance,1100);
+    await reject(finance(req(postPayment(await report(),'again',cancel))));
+    await parent().collection('erpGovernance').doc('control').set({closedThrough:'2026-11-30'},{merge:true});
+    await reject(finance(req(postPayment(await report(),'locked'))));
+    assert.equal((await records('erpSupplierPayments')).length,2);
+    assert.ok((await records('erpChangeHistory')).some(h=>h.action==='supplierPost'));
+  });
+  await t.test('returned purchases create supplier credit and refunds clear it without changing sales',async()=>{
+    await reset();
+    const row=async()=> (await finance(req({action:'supplierReport'}))).rows[0];
+    const pay=async(type,amount)=>finance(req({action:'supplierPost',id:type,snapshot:(await row()).snapshot,
+      input:{partnerId:'buyer',currency:'KRW',type,amount,date:'2026-11-12',method:'BANK'}}));
+    await pay('PAY','1100');
+    await correct('PURCHASE_RETURN',(await records('erpMovements'))[0].id,'2');
+    assert.equal((await row()).balance,-220);
+    await reject(pay('RETURN','221'));await pay('RETURN','220');
+    const m=(await finance(req({action:'partnerMonth',month:'2026-11'}))).rows[0];
+    assert.deepEqual([m.purchases,m.paid,m.payable,m.supplierCredit,m.receipts],[880,880,0,0,0]);
+  });
   await t.test('monthly partner comparison reconciles cash, currencies, prior balances and private exports',async()=>{
     await reset();await post('출고',[line('PART','2','100')]);
     await post('출고',[line('PART','1','2')],{currency:'USD',exchangeRate:'1300'});

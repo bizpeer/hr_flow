@@ -1,3 +1,4 @@
+import {ErpSuppliers} from './ErpSuppliers';
 import {ErpPartnerMonth} from './ErpPartnerMonth';
 import {ErpCollectionPanel} from './ErpCollectionPanel';
 import type {CollectionTarget} from '../services/erpAccountService';
@@ -24,6 +25,7 @@ export function ErpFinancePanel({companyId,onDocument}: {companyId: string;onDoc
   async function query() {const result = await api.report(companyId, from, to, filter); if (live.current) setReport(result);}
   const done = job?.status === 'COMMITTED';
   return <div className="erp-movement" aria-busy={busy}>
+    <ErpSuppliers key={'supplier-'+companyId} companyId={companyId} onSaved={()=>setSettlementVersion(v=>v+1)}/>
     <ErpPartnerMonth key={companyId} companyId={companyId} refresh={settlementVersion}/>
     <ErpPaymentPanel companyId={companyId} refreshKey={settlementVersion} onCollect={collect}/>
     <section className="wf-panel" aria-label="거래처별 미수금"><h2 className="wf-section-title">거래처별 미수금·수금</h2>

@@ -10,7 +10,7 @@ const LEDGER_COLLECTIONS = Object.freeze([
   'erpIssueAllocations', 'erpIssueCounters', 'erpIssuedDocuments', 'erpItems', 'erpKeys',
   'erpMonthCloses', 'erpMovementLinks', 'erpMovements', 'erpPartners', 'erpPrintSettings',
   'erpReceiptJobs', 'erpReceipts', 'erpReviewConfirmations', 'erpReviewInbox', 'erpReviewState',
-  'erpSettlementJobs', 'erpSettlements', 'erpState', 'erpWarehouses',
+  'erpSettlementJobs', 'erpSettlements', 'erpState', 'erpSupplierPayments', 'erpWarehouses',
 ]);
 const mismatch = () => fail('failed-precondition', '원장과 백업 복원본이 일치하지 않아 이관을 중단했습니다.');
 const changed = () => fail('failed-precondition', '미리보기 이후 기존 ERP 원장이 변경되었습니다. 다시 검증해 주세요.');
@@ -130,6 +130,7 @@ function reconciliationOf(rows) {
     monthCloses: paths('erpMonthCloses', 'erpCloseMonths', 'erpClosePlans', 'erpCloseChecklists', 'erpGovernance'),
     approvals: paths('erpApprovals', 'erpChangeHistory', 'erpReviewConfirmations', 'erpAudit'),
   };
+  if (docs('erpSupplierPayments').length) projections.supplierPayments = paths('erpSupplierPayments');
   const checks = Object.fromEntries(Object.entries(projections).map(([key, value]) => [key, { count: value.length, digest: digest(value) }]));
   return { verified: true, documentCount: rows.length, checks };
 }

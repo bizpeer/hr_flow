@@ -6,7 +6,7 @@ export const erpMenus:{id:ErpMenu;label:string;description:string}[]=[
   {id:'stock',label:'품목·재고',description:'일반·세트 품목, 창고별 재고와 입출고 이력을 확인합니다.'},
   {id:'inbound',label:'입고',description:'입고를 등록하고 매입 내역과 Excel 이관 자료를 확인합니다.'},
   {id:'sales',label:'판매·출고',description:'출고 등록부터 수금·반품·명세표까지 이어서 처리합니다.'},
-  {id:'receivables',label:'미수금·수금',description:'거래처별 미수잔액과 수금·배분·회수 일정을 관리합니다.'},
+  {id:'receivables',label:'미수금·수금',description:'거래처별 매입대금 지급·미지급금, 수금·미수금 및 월간 정산을 관리합니다.'},
   {id:'admin',label:'관리자 관리',description:'창고·거래처 설정과 권한·승인·월마감 업무를 관리합니다.'},
 ];
 type Task={view:ErpView;label:string;allow:(access:ErpAccess)=>boolean};

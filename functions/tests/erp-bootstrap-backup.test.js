@@ -216,3 +216,12 @@ test('paged version backup resumes, retains orphan and exact Firestore numeric t
       await db.terminate();
     }
   });
+
+test('supplier payment records are backed up, restored and checked',async()=>{
+  const f=fixture();
+  f.row('erpSupplierPayments/payment',{paidMinor:350,partnerId:'p',currency:'KRW',date:'2026-01-03'});
+  const result=await prepareBackup(f.options);
+  assert.equal(result.reconciliation.checks.supplierPayments.count,1);
+  const clone=f.parent.collection('erpBootstrapBackups').doc(result.id).collection('restoredLedger').doc('testco');
+  assert.equal((await clone.collection('erpSupplierPayments').doc('payment').get()).data().paidMinor,350);
+});

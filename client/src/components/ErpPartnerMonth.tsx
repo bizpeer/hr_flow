@@ -5,12 +5,12 @@ import {getErrorMessage} from '../utils/errors';
 import {ErpFinanceExportButtons} from './ErpFinanceExportButtons';
 
 const columns = [
-  ['purchases','매입'], ['sales','매출'], ['receipts','순수금'], ['outstanding','미수잔액'],
-  ['refund','반환 예정'], ['opening','전월 이월'], ['imported','기초미수 이관'],
+  ['purchases','매입'], ['paid','순지급'], ['payable','미지급잔액'], ['supplierCredit','매입 환급 예정'], ['sales','매출'], ['receipts','순수금'], ['outstanding','미수잔액'],
+  ['refund','반환 예정'], ['openingPayable','매입 이월'], ['opening','미수 이월'], ['imported','기초미수 이관'],
 ] as const;
 type Amounts = Pick<PartnerMonthRow,typeof columns[number][0]>;
 function cells(row:Amounts, currency:string) {
-  return columns.map(([key])=><td key={key} style={{textAlign:'right',whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums',fontWeight:key==='outstanding'?700:400}}>
+  return columns.map(([key])=><td key={key} style={{textAlign:'right',whiteSpace:'nowrap',fontVariantNumeric:'tabular-nums',fontWeight:key==='outstanding'||key==='payable'?700:400}}>
     {erpMoney(row[key],currency)}
   </td>);
 }
@@ -38,7 +38,7 @@ export function ErpPartnerMonth({companyId,refresh}:{companyId:string;refresh:nu
   const rows = current?.report?.rows.filter(r=>(r.code+' '+r.partnerName).toLowerCase().includes(query)) ?? [];
   const totals = new Map<string,Amounts>();
   for (const row of rows) {
-    const total = totals.get(row.currency) ?? {opening:0,imported:0,purchases:0,sales:0,receipts:0,outstanding:0,refund:0};
+    const total = totals.get(row.currency) ?? {openingPayable:0,paid:0,payable:0,supplierCredit:0,opening:0,imported:0,purchases:0,sales:0,receipts:0,outstanding:0,refund:0};
     for (const [field] of columns) total[field]+=row[field];
     totals.set(row.currency,total);
   }
@@ -46,7 +46,7 @@ export function ErpPartnerMonth({companyId,refresh}:{companyId:string;refresh:nu
     <div className="erp-actions">
       <button type="button" className="wf-btn wf-btn-primary" aria-expanded={open}
         onClick={()=>{setOpen(!open);reload(v=>v+1);select('');}}>거래처별 월간 정산{open?' 닫기':''}</button>
-      <span className="wf-muted">매입 · 매출 · 수금 · 미수잔액 비교 및 정산서 출력</span>
+      <span className="wf-muted">매입 · 지급 · 미지급 · 매출 · 수금 · 미수 비교 및 정산서 출력</span>
     </div>
     {open && <>
       <div className="erp-actions" style={{marginBlock:16}}>
@@ -62,8 +62,9 @@ export function ErpPartnerMonth({companyId,refresh}:{companyId:string;refresh:nu
         current.report && <>
           <p><strong>{current.report.from} ~ {current.report.asOf}</strong> · 거래 또는 이월 잔액이 있는 거래처를 표시합니다.</p>
           <p className="wf-muted">매입·매출은 부가세 포함이며 반품·취소를 반영합니다. 전월 이월과 기초미수에 매출을 더하고 순수금(환불 반영)을 뺀 금액이 미수잔액입니다. 음수는 반환 예정으로 표시하며 매입은 차감하지 않습니다.</p>
+          <p className="wf-muted">매입 이월 + 매입 − 순지급이 미지급잔액입니다. 음수는 매입 환급 예정으로 표시합니다. 기존 지급분도 등록해야 반영됩니다.</p>
           {!rows.length ? <p role="status">해당 조건의 정산 내역이 없습니다.</p> :
-            <div className="erp-table-scroll"><table className="erp-table" aria-label="거래처 월간 비교" style={{minWidth:960}}>
+            <div className="erp-table-scroll"><table className="erp-table" aria-label="거래처 월간 비교" style={{minWidth:1320}}>
               <thead><tr><th>거래처 · 정산서</th><th>통화</th>{columns.map(([k,label])=><th key={k} style={{textAlign:'right'}}>{label}</th>)}</tr></thead>
               <tbody>
                 {[...totals].map(([currency,total])=><tr key={currency} style={{background:'#f4edf5'}}><th scope="row">조회 합계</th><td>{currency}</td>{cells(total,currency)}</tr>)}
