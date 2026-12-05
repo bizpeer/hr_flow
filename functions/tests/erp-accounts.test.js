@@ -488,6 +488,31 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     d=await q('2026-11');assert.equal(d.partialMonth,false);assert.equal(d.asOf,'2026-11-30');assert.equal(d.currencies.find(r=>r.currency==='KRW').outstanding,440);assert.equal((await q('2026-12')).currencies.find(r=>r.currency==='KRW').outstanding,0);
     assert.equal((await dashboard('2026-10')).inventoryValue,1000);
   });
+  await t.test('monthly partner comparison reconciles cash, currencies, prior balances and private exports',async()=>{
+    await reset();await post('출고',[line('PART','2','100')]);
+    await post('출고',[line('PART','1','2')],{currency:'USD',exchangeRate:'1300'});
+    await commit(finance,await preview(finance,payment({amount:'100',reference:'PRIVATE-BANK',notes:'PRIVATE-NOTE'})));
+    const input={action:'partnerMonth',month:'2026-11'},result=await finance(req(input));
+    const buyer=result.rows.filter(r=>r.partnerId==='buyer'),won=buyer.find(r=>r.currency==='KRW');
+    assert.equal(result.asOf,'2026-11-12');assert.equal(won.sales,220);assert.equal(won.receipts,100);assert.equal(won.outstanding,120);
+    assert.equal(buyer.find(r=>r.currency==='USD').outstanding,220);
+    assert.equal(result.rows.reduce((n,r)=>n+r.purchases,0),1100);
+    const print={...input,action:'partnerMonthExport',partnerId:'buyer',snapshot:won.snapshot,format:'DATA'};
+    const out=await finance(req(print));assert.equal(out.sections[0].rows.length,2);assert.equal(out.sections[0].rows[0][6],120);
+    assert.equal(JSON.stringify(out).includes('PRIVATE-'),false);
+    const pdf=await finance(req({...print,format:'PDF'}));assert.equal(pdf.snapshot,out.snapshot);
+    assert.equal(Buffer.from(pdf.base64,'base64').subarray(0,5).toString(),'%PDF-');
+    await reject(finance(req(input,'member')),'permission-denied');
+    await reject(finance(req({...input,month:'2026-12'})),'invalid-argument');
+    await reject(finance(req({...print,partnerId:'foreign-only'})),'not-found');
+    const next=createErpFinanceService({db,now:()=>new Date('2026-12-01T00:00:00Z')});
+    const carried=(await next(req({...input,month:'2026-12'}))).rows.find(r=>r.currency==='KRW');
+    assert.deepEqual([carried.opening,carried.sales,carried.receipts,carried.outstanding],[120,0,0,120]);
+    const sale=(await records('erpMovements')).find(r=>r.direction==='출고'&&r.currency==='KRW');
+    await correct('SALES_RETURN',sale.id,'2');await reject(finance(req(print)));
+    const credit=(await finance(req(input))).rows.find(r=>r.partnerId==='buyer'&&r.currency==='KRW');
+    assert.deepEqual([credit.sales,credit.outstanding,credit.refund],[0,0,100]);
+  });
   await t.test('monthly exports include all 101-plus rows and match a single reviewed snapshot in PDF and Excel data',async()=>{
     await reset();await parent().update({nameKo:'합성 출력회사'});const original=(await records('erpMovements'))[0],batch=db.batch();
     for(let i=0;i<101;i++)batch.set(parent().collection('erpMovements').doc('export-'+i),{...original,id:'export-'+i,itemId:'export-'+i,code:'000'+i,name:'출력 품목 '+i,quantityScaled:10000,value:100,supply:100,tax:10,total:110,afterQuantity:1,afterValue:100});await batch.commit();

@@ -53,3 +53,15 @@ test('partner print requests bind the selected partner and as-of date instead of
   await f.download(input,'PDF');assert.equal(f.state.calls[0].action,'statementExport');assert.equal(f.state.calls[0].partnerId,'buyer');assert.equal(f.state.calls[0].to,input.to);
   f.state.reply.partnerId='other';await assert.rejects(f.download(input,'PDF'),/조회 조건/);assert.equal(f.state.clicks,1);
 });
+
+test('monthly statement binds both month and partner before download',async()=>{
+  const f=fixture(),input={...request,kind:'PARTNER_MONTH',partnerId:'buyer'};
+  Object.assign(f.state.reply,{kind:input.kind,partnerId:input.partnerId});
+  await f.download(input,'PDF');
+  assert.equal(f.state.calls[0].action,'partnerMonthExport');
+  assert.equal(f.state.calls[0].month,input.month);
+  f.state.reply.month='2026-10';await assert.rejects(f.download(input,'PDF'),/조회 조건/);
+  Object.assign(f.state.reply,{month:input.month,partnerId:'other'});
+  await assert.rejects(f.download(input,'PDF'),/조회 조건/);
+  assert.equal(f.state.clicks,1);
+});

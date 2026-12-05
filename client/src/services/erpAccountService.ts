@@ -57,7 +57,13 @@ export interface RecoveryState {excess:number;returnedGross:number;released:numb
 export interface RecoveryInput {type:'RELEASE'|'REFUND';documentId:string;date:string;amount:string;notes:string;method?:string;reference?:string;confirmPaid?:boolean}
 export interface RecoveryJob {id:string;companyId:string;status:'PENDING'|'COMMITTED';fingerprint:string;input:RecoveryInput;summary:{type:string;documentNo:string;partnerName:string;currency:string;date:string;amountMinor:number;documentBefore:number;documentAfter:number;partnerBefore:number;partnerAfter:number;unallocatedBefore:number;unallocatedAfter:number;preserved:{sourceId:string;releasedAmountMinor:number;remainingLines:{documentId:string;documentNo:string;amountMinor:number}[]}[]}}
 export interface ShipmentDetail {companyId:string;asOf:string;document:ShipmentDocument & {supplyMinor:number;taxMinor:number};rows:ShipmentLine[];events:ReceivableEvent[];originalAmounts:{salesKRW:number;costKRW:number};receipts:SettlementReport['receipts'];allocations:SettlementReport['allocations'];unallocated:number;partnerBalance:number;suggestedDate:string;recovery:RecoveryState}
+export interface PartnerMonthRow {
+  partnerId:string; partnerName:string; code:string; currency:string; snapshot:string; count:number;
+  opening:number; imported:number; purchases:number; sales:number; receipts:number; outstanding:number; refund:number;
+}
+export interface PartnerMonth {companyId:string; month:string; from:string; asOf:string; rows:PartnerMonthRow[]}
 export const erpFinance = {
+  partnerMonth:(companyId:string,month:string)=>call<PartnerMonth>('manageErpFinance',companyId,'partnerMonth',{month}),
   previewCollection:(companyId:string,id:string,input:CollectionInput)=>call<{job:CollectionJob}>('manageErpFinance',companyId,'collectionPreview',{id,input}),
   commitCollection:(companyId:string,job:CollectionJob)=>call<{job:CollectionJob}>('manageErpFinance',companyId,'collectionCommit',{id:job.id,fingerprint:job.fingerprint}),
   previewRecovery:(companyId:string,id:string,input:RecoveryInput)=>call<{job:RecoveryJob}>('manageErpFinance',companyId,'shipmentRecoveryPreview',{id,input}),

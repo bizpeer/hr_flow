@@ -1,3 +1,4 @@
+import {ErpPartnerMonth} from './ErpPartnerMonth';
 import {ErpCollectionPanel} from './ErpCollectionPanel';
 import type {CollectionTarget} from '../services/erpAccountService';
 import {ErpPaymentPanel} from './ErpPaymentPanel';
@@ -23,6 +24,7 @@ export function ErpFinancePanel({companyId,onDocument}: {companyId: string;onDoc
   async function query() {const result = await api.report(companyId, from, to, filter); if (live.current) setReport(result);}
   const done = job?.status === 'COMMITTED';
   return <div className="erp-movement" aria-busy={busy}>
+    <ErpPartnerMonth key={companyId} companyId={companyId} refresh={settlementVersion}/>
     <ErpPaymentPanel companyId={companyId} refreshKey={settlementVersion} onCollect={collect}/>
     <section className="wf-panel" aria-label="거래처별 미수금"><h2 className="wf-section-title">거래처별 미수금·수금</h2>
       <p className="wf-muted">출고·반품·취소를 반영한 부가세 포함 잔액입니다. 통화별로 구분하며, PDF 발행은 매출을 중복 생성하지 않습니다. 이전에 받은 돈은 수금 원장에 등록해야 반영됩니다.</p>

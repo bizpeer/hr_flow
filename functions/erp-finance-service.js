@@ -41,9 +41,13 @@ function createErpFinanceService({ db, now = () => new Date(), renderFinancePdf 
   const settlement = createSettlementHandler({db,now,context,load});
   return async request => {
     const input = M.exactObject(request.data, ['action','companyId','from','to','partnerId','offset','snapshot','id','input','fingerprint','month','format','documentId','search','status']);
-    if (!['collectionPreview','collectionCommit','shipmentRecoveryPreview','shipmentRecoveryCommit','shipmentList','shipmentDetail','dashboardExport','statementExport','dashboard','paymentPreview','paymentCommit','report','preview','commit','settlementReport','settlementPreview','settlementCommit'].includes(input.action)) fail('invalid-argument', '수금 요청을 확인해 주세요.');
+    if (!['collectionPreview','collectionCommit','shipmentRecoveryPreview','shipmentRecoveryCommit','shipmentList','shipmentDetail','partnerMonth','partnerMonthExport','dashboardExport','statementExport','dashboard','paymentPreview','paymentCommit','report','preview','commit','settlementReport','settlementPreview','settlementCommit'].includes(input.action)) fail('invalid-argument', '수금 요청을 확인해 주세요.');
     if(input.action.startsWith('shipmentRecovery')){const user=await context(request);return recovery(request,input,user,db.collection('companies').doc(user.companyId));}
     if(input.action.startsWith('shipment')){const user=await context(request);return shipments(request,input,db.collection('companies').doc(user.companyId));}
+    if(input.action==='partnerMonth'){
+      const user=await context(request);
+      return require('./erp-partner-month').partnerMonth({db,now,context,load},request,input,db.collection('companies').doc(user.companyId),false);
+    }
     if(input.action.endsWith('Export')){const user=await context(request);return exportReport(request,input,db.collection('companies').doc(user.companyId));}
     if(input.action==='dashboard'){const user=await context(request);return dashboard(request,input,db.collection('companies').doc(user.companyId));}
     if(input.action.startsWith('collection')){const user=await context(request);return collection(request,input,user,db.collection('companies').doc(user.companyId));}

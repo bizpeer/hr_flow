@@ -1193,6 +1193,16 @@ test('ERP bundles, receivables and borrowed customer goods connect through deskt
   const updated=await call('manageErpFinance',{action:'report',from:'2026-01-01',to:'2026-12-31'});expect(updated.rows[0].balance).toBe(440);
   await expect(manual.getByRole('button',{name:'거래처 미수명세서 PDF·인쇄',exact:true})).toBeDisabled();
   await manual.getByRole('combobox',{name:'외상매출 대상회사',exact:true}).selectOption('buyer');
+  const monthly=page.getByRole('region',{name:'거래처 월간 정산',exact:true});
+  await monthly.getByRole('button',{name:'거래처별 월간 정산',exact:true}).click();
+  await monthly.getByLabel('정산 월',{exact:true}).fill('2026-11');
+  const monthlyRow=monthly.getByRole('row').filter({hasText:'440'}).filter({has:page.getByRole('button',{name:'정산서 출력',exact:true})});
+  await monthlyRow.getByRole('button',{name:'정산서 출력',exact:true}).click({timeout:65000});
+  const monthlyBook=await financeExportDownload(page,monthly.getByRole('button',{name:'월간 정산서 Excel'}),'xlsx');
+  expect(monthlyBook.find(s=>s.sheet==='월간 정산').data.find(r=>r[0]==='KRW')[6]).toBe(440);
+  expect(monthlyBook.find(s=>s.sheet==='거래 상세').data.length).toBeGreaterThan(1);
+  await financeExportDownload(page,monthly.getByRole('button',{name:'월간 정산서 PDF·인쇄'}),'pdf');
+  await monthly.getByRole('button',{name:'거래처별 월간 정산 닫기'}).click();
   const statementBook=await financeExportDownload(page,manual.getByRole('button',{name:'거래처 미수명세서 Excel',exact:true}),'xlsx');
   expect(statementBook.find(s=>s.sheet==='통화별 미수 총괄').data[1][5]).toBe(440);
   const printedDocs=statementBook.find(s=>s.sheet==='출고 문서별 잔액').data;expect(printedDocs.find(r=>r[1]===saleNumber)[5]).toBe(0);

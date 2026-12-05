@@ -65,10 +65,13 @@ function finalize(report){
 function createFinanceExportHandler({db,now,context,load,dashboard,renderPdf}){
   return async(request,input,parent)=>{
     const monthly=input.action==='dashboardExport';
-    M.exactObject(input,['action','companyId','snapshot','format',...(monthly?['month']:['to','partnerId'])]);
+    const partner=input.action==='partnerMonthExport';
+    M.exactObject(input,['action','companyId','snapshot','format',...(partner?['month','partnerId']:monthly?['month']:['to','partnerId'])]);
     if(!['DATA','PDF'].includes(input.format)||typeof input.snapshot!=='string'||! /^[a-f0-9]{64}$/.test(input.snapshot))fail('invalid-argument','조회 후 Excel 또는 PDF 출력을 선택해 주세요.');
     let report;
-    if(monthly){
+    if(partner){
+      report=await require('./erp-partner-month').partnerMonth({db,now,context,load},request,input,parent,true);
+    }else if(monthly){
       const d=await dashboard(request,{action:'dashboard',companyId:parent.id,month:input.month},parent,{full:true});
       if(input.snapshot!==d.snapshot)fail('failed-precondition','원장 또는 조회 기준일이 변경되었습니다. 월별 대시보드를 다시 조회해 주세요.');
       report=dashboardReport(d,now().toISOString());
