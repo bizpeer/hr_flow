@@ -342,3 +342,15 @@
 .erp-statement-link b { color: #802466; text-decoration: underline; text-underline-offset: 3px; }
 .erp-statement-link:hover { background: #fff3fa; }
 .erp-print-profile summary { color: #802466; font-weight: 700; cursor: pointer; }
+
+.erp-shipment-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.erp-shipment-badges [data-status] {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 6px;
+  padding: 4px 9px; font-size: 13px; font-weight: 700; line-height: 1.4;
+  background: #eef1f4; color: #384454;
+}
+.erp-shipment-badges [data-status]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.erp-shipment-badges [data-status="NORMAL"] { color: #164e98; background: #e7f1ff; }
+.erp-shipment-badges [data-status="PARTIAL"] { color: #844000; background: #fff0ce; }
+.erp-shipment-badges [data-status="FULL"] { color: #a0233a; background: #ffe8ec; }
+.erp-shipment-badges [data-status="REFUNDED"] { color: #076345; background: #dcf7eb; }

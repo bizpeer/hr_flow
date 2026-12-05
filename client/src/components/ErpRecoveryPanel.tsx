@@ -45,6 +45,6 @@ export function ErpRecoveryPanel({companyId,detail,onSaved,onStatements}:{compan
     </div>}
     </div>
     {error&&<p role="alert" className="erp-error">{error}</p>}{notice&&<p role="status" className="erp-success">{notice}</p>}
-    <details><summary>이 문서의 배분 해제·환불 이력 ({r.historyCount}건)</summary><p className="wf-muted">최근 100건을 표시합니다. 실제 환불 취소는 미수금·수금 → 문서별 배분·환불에서 원환불에 연결해 처리합니다.</p>{r.history.map(row=><p key={row.id}>{row.date} · {row.type==='RELEASE'?'배분 해제':row.type==='REFUND_CANCELLED'?'환불 취소됨':'실제 환불'} · {money(row.amountMinor,doc.currency)} {doc.currency} · {row.reference} {row.notes}</p>)}</details>
+    <details><summary>이 문서의 배분 해제·환불 이력 ({r.historyCount}건)</summary><p className="wf-muted">최근 100건을 표시합니다. 실제 환불 취소는 미수금·수금 → 입금 정정·명세서 출력에서 원환불에 연결해 처리합니다.</p>{r.history.map(row=><p key={row.id}>{row.date} · {row.type==='RELEASE'?'배분 해제':row.type==='REFUND_CANCELLED'?'환불 취소됨':'실제 환불'} · {money(row.amountMinor,doc.currency)} {doc.currency} · {row.reference} {row.notes}</p>)}</details>
   </section>;
 }

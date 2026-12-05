@@ -5,25 +5,59 @@ const {minor}=require('./erp-finance-model');
 const {settlementReport}=require('./erp-settlement-model');
 const {recoveryState,recoveryBalances}=require('./erp-recovery-service');
 
+// Count original sale lines, never kit components or monetary amounts.
+// A free item still has to come back before a shipment is fully returned.
+function shipmentStates(movements,asOf){
+  const rows=movements.filter(r=>r.date<=asOf);
+  const cancelled=new Set(rows.filter(r=>r.operationType==='CANCEL').map(r=>r.sourceId));
+  const returned=new Map();
+  for(const r of rows){
+    if(r.operationType!=='SALES_RETURN'||cancelled.has(r.id))continue;
+    returned.set(r.sourceId,M.signed((returned.get(r.sourceId)||0)+r.returnQuantityScaled));
+  }
+  const groups=new Map();
+  for(const r of rows){
+    if(r.type!=='MOVEMENTS'||r.direction!=='출고'||r.bundleParentId)continue;
+    const id=M.hash(master.normalize(r.documentNo));
+    const group=groups.get(id)||{active:0,returned:0,complete:0};
+    if(!cancelled.has(r.id)){
+      const qty=returned.get(r.id)||0;
+      if(qty<0||qty>r.quantityScaled)fail('failed-precondition','출고 문서의 누적 반품 수량을 확인해 주세요.');
+      group.active++;
+      if(qty>0)group.returned++;
+      if(qty===r.quantityScaled)group.complete++;
+    }
+    groups.set(id,group);
+  }
+  return new Map([...groups].map(([id,g])=>[id,!g.active?'CANCELLED':!g.returned?'NORMAL':g.complete===g.active?'FULL':'PARTIAL']));
+}
+function shipmentStatus(state,recovery){
+  const refundComplete=(state==='PARTIAL'||state==='FULL')&&recovery.refunded>0&&recovery.credit===0&&recovery.excess===0;
+  return {shipmentStatus:state,refundComplete};
+}
+
 function createShipmentHandler({db,now,context,load}) {
   return async(request,input,parent)=>{
     const listing=input.action==='shipmentList';
-    M.exactObject(input,['action','companyId',...(listing?['from','to','search','status','offset','snapshot']:['documentId'])]);
+    M.exactObject(input,['action','companyId',...(listing?['from','to','search','status','shipmentStatus','offset','snapshot']:['documentId'])]);
     const asOf=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(now());
     let filters,offset;
     if(listing){
-      filters={from:M.date(input.from),to:M.date(input.to),search:M.text(input.search||'','검색어',80),status:input.status||'ALL'};
+      filters={from:M.date(input.from),to:M.date(input.to),search:M.text(input.search||'','검색어',80),status:input.status||'ALL',shipmentStatus:input.shipmentStatus??'ALL'};
       offset=input.offset||0;
-      if(filters.from>filters.to||!['ALL','OPEN','PAID','REFUND'].includes(filters.status)||!Number.isSafeInteger(offset)||offset<0||offset>20000)fail('invalid-argument','조회 조건을 확인해 주세요.');
+      if(!['ALL','NORMAL','PARTIAL','FULL','REFUNDED','CANCELLED'].includes(filters.shipmentStatus)||filters.from>filters.to||!['ALL','OPEN','PAID','REFUND'].includes(filters.status)||!Number.isSafeInteger(offset)||offset<0||offset>20000)fail('invalid-argument','조회 조건을 확인해 주세요.');
     }else master.identifier(input.documentId);
     return db.runTransaction(async tx=>{
       await context(request,tx);
       const data=await load(tx,parent),report=settlementReport(data,asOf);
+      const states=shipmentStates(data.movements,asOf);
       if(listing){
         const snapshot=M.hash({data,filters,asOf});
         if(offset&&input.snapshot!==snapshot)fail('failed-precondition','출고·수금 내역이 변경되었습니다. 처음부터 다시 조회해 주세요.');
         const search=master.normalize(filters.search),recoveries=recoveryBalances(data,report,asOf);
-        const rows=report.documents.filter(d=>!d.openingReceivable).map(d=>({...d,recoveryCredit:recoveries.get(d.id)?.refundable||0})).filter(d=>d.date>=filters.from&&d.date<=filters.to&&(!search||master.normalize(`${d.documentNo} ${d.partnerName}`).includes(search))&&
+        const rows=report.documents.filter(d=>!d.openingReceivable).map(d=>({...d,...shipmentStatus(states.get(d.id),recoveries.get(d.id)),recoveryCredit:recoveries.get(d.id)?.refundable||0}))
+          .filter(d=>filters.shipmentStatus==='ALL'||filters.shipmentStatus===d.shipmentStatus||filters.shipmentStatus==='REFUNDED'&&d.refundComplete)
+          .filter(d=>d.date>=filters.from&&d.date<=filters.to&&(!search||master.normalize(`${d.documentNo} ${d.partnerName}`).includes(search))&&
           (filters.status==='ALL'||filters.status==='OPEN'&&d.balance>0||filters.status==='PAID'&&d.balance===0&&!d.recoveryCredit||filters.status==='REFUND'&&(d.balance<0||d.recoveryCredit>0)));
         return {companyId:parent.id,asOf,snapshot,rows:rows.slice(offset,offset+30),total:rows.length,nextOffset:rows.length>offset+30?offset+30:null};
       }
@@ -52,8 +86,9 @@ function createShipmentHandler({db,now,context,load}) {
       const group=report.summaries.find(r=>r.partnerId===doc.partnerId&&r.currency===doc.currency);
       const originalAmounts=originals.reduce((a,row)=>{const effect=M.effectOf(row);return {salesKRW:M.signed(a.salesKRW+effect.salesKRW),costKRW:M.signed(a.costKRW+effect.cogsKRW)};},{salesKRW:0,costKRW:0});
       const receiptIds=new Set(report.allocations.filter(a=>a.lines.some(l=>l.documentId===doc.id)).map(a=>a.receiptId));
-      return {companyId:parent.id,asOf,document:{...doc,supplyMinor:sum('supply'),taxMinor:sum('tax')},rows,events,originalAmounts,receipts:report.receipts.filter(r=>receiptIds.has(r.id)),
-        allocations:report.allocations.filter(a=>a.lines.some(l=>l.documentId===doc.id)),unallocated:group?.unallocated||0,partnerBalance:group?.balance||0,recovery:recoveryState(data,doc,asOf,report),
+      const recovery=recoveryState(data,doc,asOf,report);
+      return {companyId:parent.id,asOf,document:{...doc,...shipmentStatus(states.get(doc.id),recovery),supplyMinor:sum('supply'),taxMinor:sum('tax')},rows,events,originalAmounts,receipts:report.receipts.filter(r=>receiptIds.has(r.id)),
+        allocations:report.allocations.filter(a=>a.lines.some(l=>l.documentId===doc.id)),unallocated:group?.unallocated||0,partnerBalance:group?.balance||0,recovery,
         suggestedDate:[asOf,data.ledger.lastDate,data.state.lastDate,data.settlementState.lastDate].filter(Boolean).sort().at(-1)};
     });
   };

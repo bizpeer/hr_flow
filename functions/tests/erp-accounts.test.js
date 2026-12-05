@@ -61,6 +61,35 @@ test('aging counts UTC calendar days across leap years and omits future financia
   const r=settlementReport(data,'2024-03-01');assert.deepEqual(r.totals,[{currency:'USD',balance:135,refundDue:0}]);assert.equal(r.documents[0].overdueDays,2);assert.equal(r.documents[0].overdueAmount,135);assert.equal(settlementReport(data,'2024-03-02').documents[0].overdueAmount,100);
 });
 test('receivables, bundles and customer custody remain atomic and tenant-scoped',async t=>{try{
+  await t.test('shipment filters track quantities, free lines, linked refunds and reversals independently',async()=>{
+    await reset();await post('입고',[line('PART2','5','40')]);
+    const rows=await post('출고',[line('PART','2','100'),line('PART2','1','0',{notes:'무상 증정'})]);
+    const doc=(await settlements()).documents[0];
+    const list=shipmentStatus=>finance(req({action:'shipmentList',from:'2026-11-01',to:'2026-11-12',shipmentStatus}));
+    assert.equal((await list('NORMAL')).total,1);
+    await reject(list('UNKNOWN'),'invalid-argument');
+    await paidCommit(await paidPreview(doc.id,{amount:'220'}));
+    const sale=rows.find(r=>r.itemId==='part'),free=rows.find(r=>r.itemId==='part2');
+    await correct('SALES_RETURN',sale.id,'2');
+    assert.equal((await list('PARTIAL')).total,1);
+    assert.equal((await list('FULL')).total,0);
+    await recoveryCommit(await recoveryPreview(doc.id,'REFUND','100'));
+    assert.equal((await list('REFUNDED')).total,0);
+    const refund=await recoveryPreview(doc.id,'REFUND','120');await recoveryCommit(refund);
+    assert.equal((await list('REFUNDED')).rows[0].shipmentStatus,'PARTIAL');
+    assert.equal((await list('PARTIAL')).rows[0].refundComplete,true);
+    const returned=await correct('SALES_RETURN',free.id,'1');
+    assert.equal((await list('FULL')).rows[0].refundComplete,true);
+    await correct('CANCEL',(await records('erpMovements')).find(r=>r.operationId===returned.id).id);
+    assert.equal((await list('PARTIAL')).total,1);
+    await commit(finance,await preview(finance,{type:'CANCEL',sourceId:refund.id}));
+    assert.equal((await list('REFUNDED')).total,0);
+    assert.equal((await list('PARTIAL')).rows[0].recoveryCredit,120);
+    await reset();const [cancelled]=await post('출고',[line()]);
+    await correct('CANCEL',cancelled.id);
+    assert.equal((await list('NORMAL')).total,0);
+    assert.equal((await list('CANCELLED')).total,1);
+  });
   await t.test('full return restores remaining lines atomically and a recorded refund clears the payable',async()=>{
     await reset();await post('입고',[line('PART2','5','40')]);
     const rows=await post('출고',[line('PART','3','100'),line('PART2','2','50')]);

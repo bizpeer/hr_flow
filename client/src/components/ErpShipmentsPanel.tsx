@@ -2,7 +2,7 @@ import {Link} from 'react-router-dom';
 import {erpPath} from '../utils/erpNavigation';
 import {lazy, Suspense, useEffect, useRef, useState} from 'react';
 import {erpFinance as api, erpToday, erpMoney as money} from '../services/erpAccountService';
-import type {ShipmentDetail, ShipmentFilters, ShipmentLine, ShipmentList} from '../services/erpAccountService';
+import type {ShipmentDocument,ShipmentDetail, ShipmentFilters, ShipmentLine, ShipmentList} from '../services/erpAccountService';
 import {ErpCollectionPanel} from './ErpCollectionPanel';
 import {ErpCorrectionPanel} from './ErpCorrectionPanel';
 import {ErpRecoveryPanel} from './ErpRecoveryPanel';
@@ -12,6 +12,14 @@ import {getErrorMessage} from '../utils/errors';
 const Documents=lazy(()=>import('./ErpDocumentsPanel').then(m=>({default:m.ErpDocumentsPanel})));
 const number=(value:number)=>value.toLocaleString('ko-KR',{maximumFractionDigits:4});
 const statuses:Record<string,string>={PAID:'입금완료',PARTIAL:'부분수금',UNPAID:'미수',CREDIT:'외상',UNCONFIRMED:'기존 출고',REFUND_DUE:'반환 예정 확인',NO_BALANCE:'잔액 없음'};
+
+const shipmentLabels={NORMAL:'정상출고',PARTIAL:'부분반품',FULL:'전체반품',CANCELLED:'출고취소'};
+function ShipmentBadges({row}:{row:ShipmentDocument}){
+  return <span className="erp-shipment-badges">
+    <span data-status={row.shipmentStatus}>{shipmentLabels[row.shipmentStatus]||'상태 확인 필요'}</span>
+    {row.refundComplete&&<span data-status="REFUNDED">환불완료</span>}
+  </span>;
+}
 
 export function ErpShipmentsPanel({companyId,initialDocumentNo='',onFinance}:{companyId:string;initialDocumentNo?:string;onFinance:()=>void}){
   const [filters,setFilters]=useState<ShipmentFilters>({from:initialDocumentNo?'2000-01-01':erpToday().slice(0,8)+'01',to:erpToday(),search:initialDocumentNo,status:'ALL'});
@@ -39,15 +47,19 @@ export function ErpShipmentsPanel({companyId,initialDocumentNo='',onFinance}:{co
         <label className="wf-field"><span>출고 시작일</span><input className="wf-input" type="date" required value={filters.from} onChange={e=>setFilters(v=>({...v,from:e.target.value}))}/></label>
         <label className="wf-field"><span>출고 종료일</span><input className="wf-input" type="date" required value={filters.to} onChange={e=>setFilters(v=>({...v,to:e.target.value}))}/></label>
         <label className="wf-field"><span>문서번호·거래처 검색</span><input className="wf-input" maxLength={80} value={filters.search} onChange={e=>setFilters(v=>({...v,search:e.target.value}))}/></label>
+        <label className="wf-field"><span>출고·반품 상태</span><select aria-label="출고·반품 상태" className="wf-input" value={filters.shipmentStatus||'ALL'} onChange={e=>setFilters(v=>({...v,shipmentStatus:e.target.value as ShipmentFilters['shipmentStatus']}))}>
+          <option value="ALL">전체</option><option value="NORMAL">정상출고</option><option value="PARTIAL">부분반품</option><option value="FULL">전체반품</option><option value="REFUNDED">환불완료</option><option value="CANCELLED">출고취소</option>
+        </select></label>
         <label className="wf-field"><span>수금 상태</span><select aria-label="출고 문서 수금 상태" className="wf-input" value={filters.status} onChange={e=>setFilters(v=>({...v,status:e.target.value as ShipmentFilters['status']}))}><option value="ALL">전체</option><option value="OPEN">미수 있음</option><option value="PAID">잔액 없음</option><option value="REFUND">반환 예정 확인</option></select></label>
         <button className="wf-btn wf-btn-primary" disabled={busy||posting}>출고 문서 조회</button>
       </form>
       <p className="wf-muted">{list?`${list.total}건 · 잔액 기준일 ${list.asOf}`:'문서를 불러오고 있습니다.'}</p>
       <div className="erp-shipment-list">{list?.rows.map(row=><article className="erp-shipment-card" key={row.id}>
         <Link className="erp-statement-link" to={erpPath('documents','sales',row.documentNo)}>
+          <ShipmentBadges row={row}/>
           <strong>{row.documentNo}</strong><span>{row.date} · {row.partnerName}</span>
           <span>매출 {money(row.billed,row.currency)} · 수금 {money(row.allocated,row.currency)} · 미수 {money(Math.max(0,row.balance),row.currency)} {row.currency==='KRW'?'원':row.currency}</span>
-          <small>{row.recoveryCredit?'미지급 환불 '+money(row.recoveryCredit,row.currency)+' '+row.currency:statuses[row.paymentStatus]||row.paymentStatus}</small>
+          <small>{row.recoveryCredit?'미지급 환불 '+money(row.recoveryCredit,row.currency)+(row.currency==='KRW'?'원':' '+row.currency):'수금 상태 · '+(statuses[row.paymentStatus]||row.paymentStatus)}</small>
           <b>거래명세표 발행·출력 →</b>
         </Link>
         <button type="button" className="wf-btn erp-shipment-choice" disabled={busy||posting} aria-label={row.documentNo+' 상세 보기'} aria-pressed={selected===row.id} onClick={()=>{setSelected(row.id);setTab('PAYMENT');}}>상세 보기 · 반품·환불·수금</button></article>)}</div>
@@ -55,7 +67,7 @@ export function ErpShipmentsPanel({companyId,initialDocumentNo='',onFinance}:{co
       {list?.nextOffset!=null&&<button className="wf-btn" disabled={busy||posting} onClick={()=>void run(async()=>{const r=await api.shipments(companyId,query.current,list.nextOffset!,list.snapshot);if(live.current)setList({...r,rows:[...list.rows,...r.rows]});})}>출고 문서 더 보기</button>}
     </section>
     {error&&<p role="alert" className="erp-error">{error}</p>}{notice&&<p role="status" className="erp-success">{notice}</p>}{loadingDetail&&<p role="status">선택한 문서의 최신 재고·수금 내역을 확인하고 있습니다.</p>}
-    {detail&&doc&&<section className="erp-shipment-detail" aria-label="선택 출고 문서"><div className="wf-panel"><h2 ref={heading} tabIndex={-1} className="wf-section-title">{doc.documentNo} · {doc.partnerName}</h2><p>{doc.date} 출고 · {doc.currency} · {statuses[doc.paymentStatus]||doc.paymentStatus}</p>
+    {detail&&doc&&<section className="erp-shipment-detail" aria-label="선택 출고 문서"><div className="wf-panel"><h2 ref={heading} tabIndex={-1} className="wf-section-title">{doc.documentNo} · {doc.partnerName}</h2><ShipmentBadges row={doc}/><p>{doc.date} 출고 · {doc.currency} · {statuses[doc.paymentStatus]||doc.paymentStatus}</p>
       <dl className="erp-stock-totals"><div><dt>매출액 (부가세·반품 반영)</dt><dd>{money(doc.billed,doc.currency)}<small>{doc.currency}</small></dd><small>공급가액 {money(doc.supplyMinor,doc.currency)} + 부가세 {money(doc.taxMinor,doc.currency)}</small></div><div><dt>이 문서 수금액</dt><dd>{money(doc.allocated,doc.currency)}<small>{doc.currency}</small></dd></div><div><dt>남은 문서 미수금</dt><dd>{money(Math.max(0,doc.balance),doc.currency)}<small>{doc.currency}</small></dd></div><div><dt>거래처 반환 예정액</dt><dd>{money(Math.max(0,-detail.partnerBalance),doc.currency)}<small>{doc.currency}</small></dd></div></dl>
       <p>이 문서에 연결된 환불 지급액 {money(detail.recovery.refunded,doc.currency)}{doc.currency==='KRW'?'원':doc.currency} · <strong>미지급 환불 {money(detail.recovery.refundable,doc.currency)}{doc.currency==='KRW'?'원':doc.currency}</strong></p>
       {(detail.recovery.excess>0||detail.recovery.refundable>0)&&<p className="erp-notice">반품 후 정산을 확인해 주세요. <button className="wf-btn" disabled={posting||stale} onClick={()=>setTab('RECOVERY')}>환불 등록</button></p>}<button className="wf-btn" disabled={posting} onClick={onFinance}>거래처 전체 수금 관리</button>

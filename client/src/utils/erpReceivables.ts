@@ -23,6 +23,6 @@ export function allocateDeposit(report: SettlementReport, debt: Debt, amount: st
       remaining -= value;
       return value ? [{documentId:d.id,amount:String(value/scale)}] : [];
     });
-  if (remaining || lines.length > 50) throw new Error('미수금·수금 → 문서별 배분·환불에서 문서별 배분을 확인해 주세요.');
+  if (remaining || lines.length > 50) throw new Error('미수금·수금 → 입금 정정·명세서 출력에서 문서별 배분을 확인해 주세요.');
   return lines;
 }

@@ -10,7 +10,7 @@ import type { ReceiptInput, ReceiptJob, ReceivableReport } from '../services/erp
 import type { ErpRecord } from '../services/erpService';
 import { getErrorMessage } from '../utils/errors';
 const labels: Record<string, string> = { SALE: '출고 매출', SALES_RETURN: '판매 반품', CANCEL: '취소', RECEIPT: '수금', REFUND: '환불', OPENING_RECEIVABLE: '기초미수 이관', BANK: '계좌이체', CASH: '현금', CARD: '카드', OTHER: '기타' };
-function DocumentSettlement({companyId,onDocument}: {companyId: string;onDocument?:(documentNo:string)=>void}) {
+export function ReceiptTools({companyId,onDocument,onChanged}: {companyId: string;onChanged:()=>void;onDocument?:(documentNo:string)=>void}) {
   const [collection,setCollection]=useState<{target:CollectionTarget;key:string}|null>(null),[legacyOpen,setLegacyOpen]=useState(false);
   const collect=(target:CollectionTarget)=>setCollection({target,key:crypto.randomUUID()});
   const [settlementVersion,setSettlementVersion] = useState(0);
@@ -27,7 +27,7 @@ function DocumentSettlement({companyId,onDocument}: {companyId: string;onDocumen
   return <div className="erp-movement" aria-busy={busy}>
     <details><summary>거래처 미수명세서 출력·과거 입금상태 조회</summary><ErpPaymentPanel companyId={companyId} refreshKey={settlementVersion} onCollect={collect}/></details>
     <button className="wf-btn wf-btn-primary" onClick={()=>collect({})}>수금 등록·기존 수금 재사용</button>
-    {collection&&<ErpCollectionPanel key={collection.key} companyId={companyId} target={collection.target} onDocument={onDocument} onSaved={async()=>{setSettlementVersion(v=>v+1);await query();}}/>}
+    {collection&&<ErpCollectionPanel key={collection.key} companyId={companyId} target={collection.target} onDocument={onDocument} onSaved={async()=>{setSettlementVersion(v=>v+1);onChanged();await query();}}/>}
     <details open={legacyOpen} onToggle={e=>setLegacyOpen(e.currentTarget.open)}><summary>환불·수금 취소 관리</summary>
     <section className="wf-panel" aria-label="환불·취소 등록"><h2 className="wf-section-title">환불·수금 취소</h2>
       <form onSubmit={e => {e.preventDefault(); void run(async () => {const r = await api.preview(companyId, attempt.current, input.type === 'CANCEL' ? {type: input.type, date: input.date, notes: input.notes, sourceId: input.sourceId} : {type: input.type, date: input.date, notes: input.notes, partnerId: input.partnerId, currency: input.currency, amount: input.amount, method: input.method, reference: input.reference}); if (live.current) {setJob(r.job); setConfirm(false);}});}}>
@@ -43,11 +43,11 @@ function DocumentSettlement({companyId,onDocument}: {companyId: string;onDocumen
           <div className="erp-actions"><button className="wf-btn wf-btn-primary">수금 검증·미리보기</button></div>
         </fieldset></form>
       {job && <div aria-label="수금 미리보기"><p>{job.entry.partnerName} · {labels[job.entry.type]} {money(job.entry.amountMinor, job.entry.currency)} {job.entry.currency} · {job.entry.date}</p><p>미수잔액: {money(job.before, job.entry.currency)} → {money(job.after, job.entry.currency)} {job.entry.currency}</p>
-        {done ? <p role="status" className="erp-success">수금 원장 반영 완료</p> : <><label className="erp-active-field"><input type="checkbox" disabled={busy} checked={confirm} onChange={e => setConfirm(e.target.checked)} />거래처·통화·금액과 잔액을 확인했습니다.</label><button className="wf-btn wf-btn-primary" disabled={busy || !confirm} onClick={() => void run(async () => {const r = await api.commit(companyId, job); if (live.current) {setJob(r.job);setSettlementVersion(v=>v+1);} await query();})}>수금 처리 확정</button></>}
+        {done ? <p role="status" className="erp-success">수금 원장 반영 완료</p> : <><label className="erp-active-field"><input type="checkbox" disabled={busy} checked={confirm} onChange={e => setConfirm(e.target.checked)} />거래처·통화·금액과 잔액을 확인했습니다.</label><button className="wf-btn wf-btn-primary" disabled={busy || !confirm} onClick={() => void run(async () => {const r = await api.commit(companyId, job); if (live.current) {setJob(r.job);setSettlementVersion(v=>v+1);onChanged();} await query();})}>수금 처리 확정</button></>}
         <button className="wf-btn" disabled={busy} onClick={() => change({type: 'REFUND', sourceId: undefined, amount: '', notes: ''})}>{done ? '새 환불 입력' : '입력 재검토'}</button></div>}
     </section>
     </details>
-    <ErpSettlementPanel companyId={companyId} refreshKey={settlementVersion} onCollect={collect} />
+    <ErpSettlementPanel onChanged={onChanged} companyId={companyId} refreshKey={settlementVersion} onCollect={collect} />
     <details><summary>수금·환불 취소 대상 조회</summary><section className="wf-panel"><form onSubmit={e => {e.preventDefault(); void run(query);}}><fieldset disabled={busy} className="erp-form-fields">
         <label className="wf-field"><span>취소 대상 조회 시작일</span><input className="wf-input" type="date" required value={from} onChange={e => {setFrom(e.target.value); setReport(null);}} /></label>
         <label className="wf-field"><span>취소 대상 조회 종료일</span><input className="wf-input" type="date" required value={to} onChange={e => {setTo(e.target.value); setReport(null);}} /></label>
@@ -59,8 +59,6 @@ function DocumentSettlement({companyId,onDocument}: {companyId: string;onDocumen
   </div>;
 }
 
-export function ErpFinanceTools({companyId,view,onDocument}:{companyId:string;view:'suppliers'|'monthly'|'settlement';onDocument:(source:string)=>void}){
-  if(view==='suppliers')return <ErpSuppliers companyId={companyId}/>;
-  if(view==='monthly')return <ErpPartnerMonth companyId={companyId} refresh={0}/>;
-  return <DocumentSettlement companyId={companyId} onDocument={onDocument}/>;
+export function ErpFinanceTools({companyId,view}:{companyId:string;view:'suppliers'|'monthly'}){
+  return view==='suppliers'?<ErpSuppliers companyId={companyId}/>:<ErpPartnerMonth companyId={companyId} refresh={0}/>;
 }

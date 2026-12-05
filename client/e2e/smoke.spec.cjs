@@ -177,7 +177,7 @@ async function login(actor, account, { denied = false, passwordRequired = false,
 }
 
 async function openErp(page,label){
-  const groups={'문서별 배분·환불':'미수금·수금','매입대금·미지급금':'입고','거래처 월간 정산':'대시보드','품목·재고현황':'품목·재고','입출고 총괄·원장':'품목·재고','창고 이동':'품목·재고','보관·차용':'품목·재고','Excel 업로드':'입고','기초재고 원가 확정':'입고','출고등록':'판매·출고','출고.반품등록':'판매·출고','거래서류 발행':'판매·출고','미수금·수금':'미수금·수금'};
+  const groups={'매입대금·미지급금':'입고','거래처 월간 정산':'대시보드','품목·재고현황':'품목·재고','입출고 총괄·원장':'품목·재고','창고 이동':'품목·재고','보관·차용':'품목·재고','Excel 업로드':'입고','기초재고 원가 확정':'입고','출고등록':'판매·출고','출고.반품등록':'판매·출고','거래서류 발행':'판매·출고','미수금·수금':'미수금·수금'};
   const group=groups[label];
   const main=group?page.getByRole('navigation',{name:'ERP 주 메뉴',exact:true}).getByRole('button',{name:group,exact:true}):page.getByRole('button',{name:'관리자 관리',exact:true});
   if(group===label||await main.getAttribute('aria-current')!=='page')await main.click();
@@ -1064,7 +1064,7 @@ test('ERP usability recovery preserves entry drafts and allocates grouped receip
     await op.getByRole('button',{name:'검증·미리보기',exact:true}).click();const outPreview=op.getByRole('region',{name:'입출고 미리보기',exact:true});await expect(outPreview.getByRole('heading',{name:'출고 미리보기',exact:true})).toBeFocused();await outPreview.getByRole('checkbox',{name:'수량·단가·거래처와 재고 변동을 확인했습니다.',exact:true}).check();await outPreview.getByRole('button',{name:'출고 확정',exact:true}).click();await expect(outPreview.getByRole('heading',{name:'출고 확정 완료',exact:true})).toBeFocused();
     timings.push({task:'OUTBOUND',automatedDurationMs:Date.now()-started,injectedInvalidAttempts:1,incorrectCommits:0});const inventory=await readErpInventory(fixtures.companyA);expect(inventory.balances).toEqual([{quantity:10,value:1000}]);
     const sale=(await call('manageErpFinance',{action:'settlementReport',to:today})).documents.find(d=>d.partnerId==='ux-buyer');expect(sale.billed).toBe(2200);await outPreview.scrollIntoViewIfNeeded();await op.screenshot({path:testInfo.outputPath('erp-usability-outbound.png'),fullPage:true});
-    const page=admin.page;page.setDefaultTimeout(65000);await page.goto('/#/erp?menu=sales&view=settlement');await page.getByRole('button',{name:'수금 등록·기존 수금 재사용',exact:true}).click();const form=page.getByRole('region',{name:'통합 수금 등록',exact:true});await expect(form).toHaveAttribute('aria-busy','false');started=Date.now();
+    const page=admin.page;page.setDefaultTimeout(65000);await page.goto('/#/erp?menu=sales&view=settlement');await expect(page.getByRole('heading',{name:'미수잔액'})).toBeVisible();await page.getByText('입금 정정·명세서 출력',{exact:true}).click();await page.getByRole('button',{name:'수금 등록·기존 수금 재사용',exact:true}).click();const form=page.getByRole('region',{name:'통합 수금 등록',exact:true});await expect(form).toHaveAttribute('aria-busy','false');started=Date.now();
     await form.getByLabel('수금 거래처',{exact:true}).selectOption('ux-buyer');await form.getByLabel('새 입금액 *',{exact:true}).fill('1,100');await form.getByLabel('입금 참조번호',{exact:true}).fill('UX-RECEIPT');await form.getByLabel('입금 확인 메모 *',{exact:true}).fill('합성 입금 확인');await form.getByRole('button',{name:'기일순 자동배분',exact:true}).click();await expect(form.getByLabel(`수금 배분액 ${sale.documentNo}`,{exact:true})).toHaveValue('1100');
     await form.getByLabel('수금 거래처',{exact:true}).selectOption('ux-other');for(const name of ['새 입금액 *','입금 참조번호','입금 확인 메모 *'])await expect(form.getByLabel(name,{exact:true})).toHaveValue('');await form.getByLabel('수금 거래처',{exact:true}).selectOption('ux-buyer');
     await form.getByLabel('새 입금액 *',{exact:true}).fill('1e3');await form.getByRole('button',{name:'기일순 자동배분',exact:true}).click();const amountError=form.getByRole('alert').filter({hasText:'숫자'});await expect(amountError).toBeFocused();await amountError.getByRole('button',{name:'입력란으로 이동',exact:true}).click();await expect(form.getByLabel('새 입금액 *',{exact:true})).toBeFocused();
@@ -1142,7 +1142,7 @@ test('ERP unified collections reuse one deposit across partner and shipment scre
     const p=await call('manageErpImport',{action:'preview',id:randomUUID(),type,source:await erpWorkbook(type,rows),options:{allowNewItems:true,allowNewPartners:true}});expect(p.import.preview.canCommit).toBe(true);await call('manageErpImport',{action:'commit',id:p.import.id,fingerprint:p.import.preview.fingerprint});
   }
   const inventory=await readErpInventory(fixtures.companyA);
-  await page.goto('/#/erp?menu=stock&view=items');await openErp(page,'문서별 배분·환불');
+  await page.goto('/#/erp?menu=stock&view=items');await openErp(page,'미수금·수금');await page.getByText('입금 정정·명세서 출력',{exact:true}).click();
   await page.getByRole('button',{name:'수금 등록·기존 수금 재사용'}).click();
   const form=page.getByRole('region',{name:'통합 수금 등록',exact:true});
   await form.getByLabel('수금 거래처',{exact:true}).selectOption({index:1});
@@ -1163,6 +1163,8 @@ test('ERP unified collections reuse one deposit across partner and shipment scre
   const report=await call('manageErpFinance',{action:'settlementReport',to:'2026-11-12'});expect(report.receipts).toHaveLength(1);expect(report.allocations).toHaveLength(2);expect(report.documents.find(d=>d.documentNo==='COLLECT-A')).toMatchObject({allocated:250,balance:410});expect(report.documents.find(d=>d.documentNo==='COLLECT-B')).toMatchObject({allocated:50,balance:170});expect(report.receipts[0]).toMatchObject({amount:300,available:0,receivedDate:'2026-11-11'});expect(await readErpInventory(fixtures.companyA)).toEqual(inventory);
   await form.scrollIntoViewIfNeeded();await page.screenshot({path:testInfo.outputPath('erp-unified-reused-collection.png'),fullPage:true});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await openErp(page,'미수금·수금');
+  await expect(page.getByRole('button',{name:'문서별 배분·환불'})).toHaveCount(0);
+  await expect(page.getByText('수금 배분·해제 이력',{exact:true})).toHaveCount(0);
   const balances=page.getByRole('region',{name:'거래처별 미수금'}),history=page.getByRole('region',{name:'입금내역'});
   await expect(balances).toContainText('580원',{timeout:65000});
   await expect(history).toContainText('2026-11-11');
@@ -1198,6 +1200,7 @@ test('ERP shipment workspace lets ERP manager collect, retry committed returns a
   const lookup=page.getByRole('region',{name:'출고 문서 조회',exact:true});await lookup.getByLabel('출고 시작일',{exact:true}).fill('2026-11-01');await lookup.getByLabel('출고 종료일',{exact:true}).fill('2026-11-30');await lookup.getByRole('button',{name:'출고 문서 조회',exact:true}).click();
   const statementLink=page.getByRole('link',{name:/WORKSPACE-001/});
   await expect(statementLink).toHaveAttribute('href',/view=documents&source=WORKSPACE-001/,{timeout:65000});
+  await expect(statementLink.getByText('정상출고',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'WORKSPACE-001 상세 보기',exact:true}).click();
   const detail=page.getByRole('region',{name:'선택 출고 문서',exact:true});await expect(detail.getByText('공급가액 1,500 + 부가세 150',{exact:true})).toBeVisible({timeout:65000});
   const receipt=page.getByRole('region',{name:'통합 수금 등록',exact:true});
@@ -1240,6 +1243,8 @@ test('ERP shipment workspace lets ERP manager collect, retry committed returns a
   const observer=await actorFor(browser,testInfo);await login(observer,fixtures.accounts.adminA);await observer.page.goto('/#/erp');const draftTasks=observer.page.getByRole('region',{name:'정정 명세표 발행',exact:true});await draftTasks.getByRole('button',{name:/업무 열기$/}).click();await expect(observer.page).toHaveURL(new RegExp('draft='+waitingDraft.id));await expect(observer.page.getByRole('heading',{name:'거래명세표 · 초안',exact:true})).toBeVisible({timeout:65000});await expect(observer.page.getByLabel('확정 출고 문서번호 *',{exact:true})).toHaveValue('WORKSPACE-001');await observer.context.close();
   await detail.getByRole('button',{name:'초안 저장·금액 확인',exact:true}).click();await expect(detail.locator('.erp-document-total')).toHaveText('합계 990 KRW',{timeout:65000});await detail.getByRole('checkbox',{name:'거래처·금액·등록 인감을 확인했습니다.',exact:true}).check();await detail.getByRole('button',{name:'발행 확정',exact:true}).click();await expect(detail.getByRole('status').filter({hasText:'발행이 완료되었습니다.'})).toBeVisible({timeout:65000});
   const archive=(await call('manageErpDocuments',{action:'list',sourceDocumentNo:'WORKSPACE-001'})).documents;expect(archive.filter(d=>d.status==='ISSUED')).toHaveLength(1);expect(archive.find(d=>d.status==='ISSUED')).toMatchObject({edition:2,totalMinor:990});const cancelled=archive.find(d=>d.status==='CANCELLED');expect(Buffer.from((await call('manageErpDocuments',{action:'pdf',id:cancelled.id})).base64,'base64')).toEqual(Buffer.concat(chunks));
+  await expect(statementLink.getByText('부분반품',{exact:true})).toBeVisible({timeout:65000});
+  await expect(statementLink.getByText('환불완료')).toHaveCount(0);
   const paid=(await call('manageErpFinance',{action:'shipmentList',from:'2026-11-01',to:'2026-11-30',status:'REFUND'})).rows;expect(paid).toHaveLength(1);expect(paid[0]).toMatchObject({billed:990,allocated:990,balance:0});await detail.locator('.erp-document-editor').scrollIntoViewIfNeeded();await page.screenshot({path:testInfo.outputPath('erp-return-corrected-statement.png'),fullPage:true});expect((await readErpInventory(fixtures.companyA)).balances).toEqual([{quantity:7,value:700}]);expect(await readErpInventory(fixtures.companyB)).toEqual(foreignBefore);
   await detail.getByRole('button',{name:'반품 처리',exact:true}).click();
   await detail.getByRole('button',{name:'전체 반품등록'}).click();
@@ -1262,6 +1267,17 @@ test('ERP shipment workspace lets ERP manager collect, retry committed returns a
   await refund.getByRole('checkbox',{name:'처리 금액과 변경 후 잔액을 확인했습니다.'}).check({timeout:65000});
   await refund.getByRole('button',{name:'실제 환불 등록 확정'}).click();
   await expect(detail.getByText('미지급 환불 0원',{exact:true})).toBeVisible({timeout:65000});
+  await expect(statementLink.getByText('전체반품',{exact:true})).toBeVisible();
+  await expect(statementLink.getByText('환불완료',{exact:true})).toBeVisible();
+  const filter=lookup.getByLabel('출고·반품 상태',{exact:true});
+  for(const [value,count] of [['NORMAL',0],['PARTIAL',0],['FULL',1],['REFUNDED',1]]){
+    await filter.selectOption(value);
+    const loaded=page.waitForResponse(r=>r.url().endsWith('/manageErpFinance')&&r.request().method()==='POST'&&r.request().postDataJSON()?.data?.shipmentStatus===value);
+    await lookup.getByRole('button',{name:'출고 문서 조회'}).click();
+    await loaded;
+    await expect(statementLink).toHaveCount(count,{timeout:65000});
+  }
+  await lookup.screenshot({path:testInfo.outputPath('erp-shipment-status.png')});
   const closed=await call('manageErpFinance',{action:'shipmentDetail',documentId:paid[0].id});
   expect(closed.document).toMatchObject({billed:0,balance:0});
   expect(closed.recovery).toMatchObject({refunded:1320,refundable:0,partnerBalance:0});
@@ -1301,7 +1317,7 @@ test('ERP bundles, receivables and borrowed customer goods connect through deskt
   const docNo = (await call('manageErpImport', {action: 'list'})).imports.find(j => j.sourceKind === 'MANUAL').id;
   const saleJob = await call('manageErpImport', {action: 'get', id: docNo}); const sources = await call('manageErpDocuments', {action: 'sources', documentNo: saleJob.import.preview.rows[0].documentNo, kind: 'STATEMENT'});
   expect(sources.rows).toHaveLength(1); expect(sources.rows[0].name).toBe('검증 조합');
-  await openErp(page,'문서별 배분·환불');
+  await openErp(page,'미수금·수금');await page.getByText('입금 정정·명세서 출력',{exact:true}).click();
   await page.getByRole('button',{name:'수금 등록·기존 수금 재사용'}).click();const collection=page.getByRole('region',{name:'통합 수금 등록',exact:true});await collection.getByLabel('수금 거래처',{exact:true}).selectOption('buyer');
   await collection.getByLabel('원장 반영일 *', {exact: true}).fill('2026-11-12');await collection.getByLabel('실제 입금일 *', {exact: true}).fill('2026-11-12');await collection.getByLabel('새 입금액 *', {exact: true}).fill('300');await collection.getByLabel('입금 확인 메모 *', {exact: true}).fill('부분 입금 확인');
   await collection.getByRole('button', {name: '수금 검증·미리보기', exact: true}).click();await expect(collection.getByText('거래처 미수잔액: 1,100 → 800 KRW', {exact: true})).toBeVisible({timeout:65000});
@@ -1336,7 +1352,7 @@ test('ERP bundles, receivables and borrowed customer goods connect through deskt
   await custody.getByRole('checkbox', {name: '소유 거래처·수량·재고 변동을 확인했습니다.', exact: true}).check(); await custody.getByRole('button', {name: '보관 처리 확정', exact: true}).click(); await expect(custody.getByText('보관 원장 반영 완료', {exact: true})).toBeVisible({timeout: 65000});
   expect((await readErpInventory(fixtures.companyA)).balances).toEqual(expect.arrayContaining([{quantity:5,value:500},{quantity:8,value:400}]));
   const ar = await call('manageErpFinance', {action: 'report', from: '2026-01-01', to: '2026-12-31'}); expect(ar.rows[0].balance).toBe(1240);
-  await openErp(page,'문서별 배분·환불');
+  await openErp(page,'미수금·수금');await page.getByText('입금 정정·명세서 출력',{exact:true}).click();
   await page.getByText('거래처 미수명세서 출력·과거 입금상태 조회',{exact:true}).click();
   const manual=page.getByRole('region',{name:'수동 외상매출 관리',exact:true}),table=manual.getByRole('table',{name:'출고 문서 입금상태',exact:true});
   await table.getByRole('row').filter({hasText:saleNumber}).getByRole('button',{name:'입금완료 처리',exact:true}).click();

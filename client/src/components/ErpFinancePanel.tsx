@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { erpFinance as api, erpMoney, erpToday } from '../services/erpAccountService';
 import type { CollectionJob, SettlementReport } from '../services/erpAccountService';
 import { allocateDeposit, deposits, outstanding, type Debt } from '../utils/erpReceivables';
@@ -66,7 +66,9 @@ function DepositForm({companyId,report,debt,close,saved}:{
   </form>;
 }
 
-export function ErpFinancePanel({companyId}:{companyId:string}) {
+const ReceiptTools=lazy(()=>import('./ErpFinanceTools').then(m=>({default:m.ReceiptTools})));
+export function ErpFinancePanel({companyId,onDocument}:{companyId:string;onDocument:(source:string)=>void}) {
+  const [tools,setTools]=useState(false);
   const [report,setReport]=useState<SettlementReport|null>(null), [debt,setDebt]=useState<Debt|null>(null);
   const [version,setVersion]=useState(0), [error,setError]=useState(''), [notice,setNotice]=useState('');
   const [from,setFrom]=useState(''), [to,setTo]=useState(erpToday), [partner,setPartner]=useState('');
@@ -112,5 +114,9 @@ export function ErpFinancePanel({companyId}:{companyId:string}) {
             <tbody>{visible.map(r=><tr key={r.id}><td>{r.day}</td><td>{r.partnerName}</td><td className="erp-number">{money(r.amount,r.currency)}</td></tr>)}</tbody></table>}
       </section>
     </>}
+    <details className="wf-panel" open={tools} onToggle={e=>setTools(e.currentTarget.open)}>
+      <summary>입금 정정·명세서 출력</summary>
+      {tools&&<Suspense fallback={<p role="status">입금내역을 확인하고 있습니다.</p>}><ReceiptTools companyId={companyId} onDocument={onDocument} onChanged={()=>{setDebt(null);setNotice('');setError('');setVersion(v=>v+1);}}/></Suspense>}
+    </details>
   </div>;
 }
