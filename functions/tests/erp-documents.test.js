@@ -71,6 +71,17 @@ async function inventory() {
 }
 
 test('ERP PDF issuance, source allocation and private archive', async t => { try {
+  await t.test('a repriced sale links the original statement to the revised quantity and tax',async()=>{
+    const source=await reset(),original=(await issue(await save(input(source,'STATEMENT','5')))).document;
+    const pdf=await call('pdf',{id:original.id});
+    const {correction}=await corrections(request({action:'preview',id:'edit-reprice',input:{type:'SALES_RETURN',sourceId:source.sourceId,target:{expected:'5',quantity:'4',price:'400'},date:'2026-11-12',reason:'단가 및 수량 정정'}}));
+    await corrections(request({action:'commit',id:correction.id,fingerprint:correction.fingerprint}));
+    const {document:draft}=await call('returnRevision',{id:'edited-statement',sourceId:original.id,expectedRevision:original.revision,issueDate:'2026-11-12',reason:'변경 반영',confirm:true});
+    assert.equal(draft.input.lines[0].quantity,'4');assert.notEqual(draft.input.lines[0].sourceId,source.sourceId);
+    const revised=await issue(await save(draft.input,draft.id,draft.revision));
+    assert.equal(revised.document.totalMinor,1760);
+    assert.equal((await call('pdf',{id:original.id})).base64,pdf.base64);
+  });
   await t.test('return correction atomically preserves original PDF and creates only remaining statement quantities',async()=>{
     const source=await reset(),original=(await issue(await save(input(source,'STATEMENT','2')))).document;
     const other=(await issue(await save(input(source,'STATEMENT','3')))).document,originalPdf=await call('pdf',{id:original.id});

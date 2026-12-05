@@ -85,11 +85,26 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     await edit('SALES_RETURN',sale.id,'2','3','400');
     await stock(7,840);const [s]=await shipments();assert.equal(s.balance,1320);
     const detail=await finance(req({action:'shipmentDetail',documentId:s.id}));
-    assert.equal(detail.rows.length,1);
+    assert.equal(detail.rows.length,1);assert.deepEqual(detail.netAmounts,{salesKRW:1200,costKRW:360});
     await edit('SALES_RETURN',detail.rows[0].id,'3','0','400');
     await stock(10,1200);assert.equal((await shipments())[0].balance,0);
     await edit('PURCHASE_RETURN',next.id,'10','0','120');
     await stock(0,0);assert.equal(await payable(),0);
+  });
+  await t.test('kit repricing and quantity edits retain historical components and restore them on deletion',async()=>{
+    await reset();await post('입고',[line('PART2','10','50')]);
+    await save('items','set',{...itemValues('SET','세트'),itemType:'BUNDLE',components:[{itemId:'part',quantity:'2'},{itemId:'part2',quantity:'1'}]});
+    const rows=await post('출고',[line('SET','2','500')]);
+    const input={type:'SALES_RETURN',sourceId:rows.find(r=>r.stockMode==='BUNDLE').id,target:{expected:'2',quantity:'3',price:'600'},date:'2026-11-12',reason:'세트 수정'};
+    const {correction}=await corrections(req({action:'preview',id:'edit-kit',input}));
+    await commit(corrections,correction);
+    assert.deepEqual([(await stock('part')).quantity,(await stock('part2')).quantity],[4,7]);
+    const [sale]=(await settlements()).documents;assert.equal(sale.billed,1980);
+    const detail=await finance(req({action:'shipmentDetail',documentId:sale.id}));
+    assert.equal(detail.rows[0].cost,750);assert.equal(detail.rows[0].components.length,2);
+    await correct('SALES_RETURN',detail.rows[0].id,'3');
+    assert.deepEqual([(await stock('part')).quantity,(await stock('part2')).quantity],[10,10]);
+    assert.equal((await settlements()).documents[0].billed,0);
   });
   await t.test('shipment filters track quantities, free lines, linked refunds and reversals independently',async()=>{
     await reset();await post('입고',[line('PART2','5','40')]);

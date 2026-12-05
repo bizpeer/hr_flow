@@ -44,7 +44,9 @@ async function replacement({job,rows,sources,balance,link,order}){
     row.effect=effect;row.beforeQuantity=stock.quantityScaled/10000;row.beforeValue=stock.value;
     const after=M.applyEffect(stock,effect);
     Object.assign(stock,after);row.afterQuantity=after.quantityScaled/10000;row.afterValue=after.value;
-    if(old)old.replacedBy=id(row.rowNo);(await link(source.id)).replacedBy=old.replacedBy;
+    const nextId=id(row.rowNo);
+    if(old)old.replacedBy=nextId;
+    (await link(source.id)).replacedBy=nextId;
     group.push(row);
   }
   if(original.stockMode==='BUNDLE'){

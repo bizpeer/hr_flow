@@ -173,12 +173,20 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
           master.verifyTenant(sale,companyId);
           let qty=input.quantityScaled;
           if(input.target){
-            if(sale.repaymentIds?.length)fail('failed-precondition','자동 차용 반환이 연결된 입고입니다. 반환 내역을 먼저 확인하세요.');
+            for(const id of sale.repaymentIds||[]){
+              const repayment=(await read(parent.collection('erpCustodyJobs').doc(master.identifier(id)))).data();
+              if(!repayment?.cancelledBy||repayment.row?.inboundId!==sale.id)fail('failed-precondition','보관·차용에서 연결된 자동 반환을 먼저 취소하세요.');
+            }
             const usage=await link(sale.id),left=sale.quantityScaled-usage.returnedQuantityScaled;
             if(usage.cancelledBy||!left||left!==input.target.expected)fail('failed-precondition','거래가 변경되었습니다. 다시 조회하세요.');
             const target=input.target;
             replace=target.quantity>left||target.quantity>0&&target.price!==sale.priceScaled;
-            if(replace&&(['HOLD','BORROW'].includes(sale.stockMode)||sale.repaymentIds?.length))fail('failed-precondition','보관·차용 연결 거래의 증량·단가 변경은 보관 내역을 먼저 정리해 주세요.');
+            if(replace&&(['HOLD','BORROW'].includes(sale.stockMode)))fail('failed-precondition','보관·차용 연결 거래의 증량·단가 변경은 보관 내역을 먼저 정리해 주세요.');
+            if(sale.direction==='입고'&&target.quantity>left){
+              const loans=await tx.get(parent.collection('erpBorrowings').where('outstandingQuantityScaled','>',0).limit(5001));
+              if(loans.size>5000||loans.docs.some(d=>d.data().itemId===sale.itemId&&d.data().warehouseId===sale.warehouseId))
+                fail('failed-precondition','차용 자동 반환이 필요합니다. 늘어난 수량을 입고등록에서 추가하세요.');
+            }
             if(replace){
               const group=await tx.get(parent.collection('erpMovements').where('documentNo','==',sale.documentNo).limit(201));
               if(group.size+1+(sale.bundle?.length||0)>200)fail('resource-exhausted','거래 행 한도를 초과합니다.');

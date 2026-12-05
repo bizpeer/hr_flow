@@ -94,10 +94,15 @@ function createShipmentHandler({db,now,context,load}) {
       const events=data.events.filter(r=>r.documentId===doc.id&&r.date<=asOf);
       const sum=key=>M.signed(events.reduce((total,row)=>total+row[key],0));
       const group=report.summaries.find(r=>r.partnerId===doc.partnerId&&r.currency===doc.currency);
-      const originalAmounts=originals.filter((_,i)=>!links[i].data()?.replacedBy).reduce((a,row)=>{const effect=M.effectOf(row);return {salesKRW:M.signed(a.salesKRW+effect.salesKRW),costKRW:M.signed(a.costKRW+effect.cogsKRW)};},{salesKRW:0,costKRW:0});
+      const originalAmounts=originals.filter(r=>!r.replacesMovementId).reduce((a,row)=>{const effect=M.effectOf(row);return {salesKRW:M.signed(a.salesKRW+effect.salesKRW),costKRW:M.signed(a.costKRW+effect.cogsKRW)};},{salesKRW:0,costKRW:0});
+      const eventIds=new Set(events.map(e=>e.id));
+      const netAmounts=data.movements.filter(row=>eventIds.has(row.id)).reduce((totals,row)=>{
+        const effect=M.effectOf(row);
+        return {salesKRW:M.signed(totals.salesKRW+effect.salesKRW),costKRW:M.signed(totals.costKRW+effect.cogsKRW)};
+      },{salesKRW:0,costKRW:0});
       const receiptIds=new Set(report.allocations.filter(a=>a.lines.some(l=>l.documentId===doc.id)).map(a=>a.receiptId));
       const recovery=recoveryState(data,doc,asOf,report);
-      return {companyId:parent.id,asOf,document:{...doc,...shipmentStatus(states.get(doc.id),recovery),supplyMinor:sum('supply'),taxMinor:sum('tax')},rows,events,originalAmounts,receipts:report.receipts.filter(r=>receiptIds.has(r.id)),
+      return {companyId:parent.id,asOf,document:{...doc,...shipmentStatus(states.get(doc.id),recovery),supplyMinor:sum('supply'),taxMinor:sum('tax')},rows,events,originalAmounts,netAmounts,receipts:report.receipts.filter(r=>receiptIds.has(r.id)),
         allocations:report.allocations.filter(a=>a.lines.some(l=>l.documentId===doc.id)),unallocated:group?.unallocated||0,partnerBalance:group?.balance||0,recovery,
         suggestedDate:[asOf,data.ledger.lastDate,data.state.lastDate,data.settlementState.lastDate].filter(Boolean).sort().at(-1)};
     });
