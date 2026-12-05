@@ -320,7 +320,7 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
       if(purchasePayment.status==='PAID'){
         const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(now());
         if(first.date>today)fail('invalid-argument','미래 입고일에는 지급완료를 등록할 수 없습니다.');
-        if(amountMinor && (await tx.get(parent.collection('erpSupplierPayments').select().limit(20000))).size>=20000)
+        if(amountMinor && (await tx.get(parent.collection('erpSupplierPayments').limit(20000).count())).data().count>=20000)
           fail('resource-exhausted','지급 원장 한도에 도달했습니다.');
       }
     }
