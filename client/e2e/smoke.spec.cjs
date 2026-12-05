@@ -535,9 +535,8 @@ test('ERP Excel opening and transactions preview then commit once with exact inv
   expect(await readErpInventory(fixtures.companyB)).toEqual(foreignBefore);
 });
 
-test('ERP manual inbound and outbound preserve receipt prices, value inventory and prepare a statement on desktop and mobile', async ({ browser }, testInfo) => {
-  test.setTimeout(360000); await clearErpFixture(fixtures.companyA);
-  const foreignBefore = await readErpInventory(fixtures.companyB), actor = await actorFor(browser, testInfo);
+async function prepareMovementFixture(actor) {
+  await clearErpFixture(fixtures.companyA);
   await login(actor, fixtures.accounts.adminA);
   async function call(name, data) {
     const response = await probe(actor, `http://${HOSTS.functions}/${PROJECT_ID}/us-central1/${name}`, { method: 'POST', body: { data: { companyId: fixtures.companyA, ...data } } });
@@ -546,6 +545,63 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await call('manageErp', { action: 'save', kind: 'warehouses', id: 'warehouse', expectedRevision: 0, values: { code: 'WH-01', name: '본사 창고', active: true, address: '', notes: '' } });
   const opening = await call('manageErpImport', { action: 'preview', id: randomUUID(), type: 'OPENING', source: await erpWorkbook('OPENING', [erpOpening()]), options: { allowNewItems: true, allowNewPartners: true } });
   await call('manageErpImport', { action: 'commit', id: opening.import.id, fingerprint: opening.import.preview.fingerprint });
+  return call;
+}
+
+test('ERP quick paid shipment validates confirmation and posts a new partner, stock and receipt together', async ({browser},testInfo)=>{
+  test.setTimeout(360000);
+  const actor=await actorFor(browser,testInfo), page=actor.page;
+  const call = await prepareMovementFixture(actor);
+  page.setDefaultTimeout(65000);
+  await page.goto('/#/erp?menu=sales&view=outbound');
+  await page.getByLabel('출고 창고 *',{exact:true}).selectOption('warehouse');
+  await page.getByLabel('거래일 *',{exact:true}).fill('2026-11-03');
+  await page.getByLabel('거래처 *',{exact:true}).selectOption('NEW');
+  await page.getByLabel('신규 거래처 코드').fill('001');
+  await page.getByLabel('신규 거래처명 *').fill('간편 출고 검증 거래처');
+  await page.getByRole('combobox',{name:'등록 품목 선택 *',exact:true}).fill('0001');
+  await page.getByRole('option',{name:/0001 · 합성 품목/}).click();
+  await page.getByPlaceholder('수량',{exact:true}).fill('2');
+  await page.getByPlaceholder('단가',{exact:true}).fill('30,000');
+  const status=page.getByLabel('출고 결제방식 *',{exact:true}), memo=page.getByLabel('입금 확인 메모 *',{exact:true});
+  const commit=page.getByRole('button',{name:'원클릭 간편 출고 확정'});
+  await expect(memo).toHaveCount(0);
+  await status.selectOption('PAID');
+  await expect(memo).toBeVisible();
+  await memo.fill('   ');
+  await commit.click();
+  await expect(memo).toBeFocused();
+  await memo.fill('테스트 입금 확인');
+  const mode=page.getByRole('combobox',{name:'입금 기록 방식',exact:true});
+  await mode.selectOption('NEW');
+  const distinct=page.getByLabel('기등록 수금과 별개인 새 입금입니다.');
+  await page.getByRole('button',{name:'미리보기 검토'}).click();
+  await expect(distinct).toBeFocused();
+  await mode.selectOption('REUSE_FIRST');
+  const consent=page.getByLabel('입력한 거래처를 이 회사에 저장하고 재사용합니다.');
+  await commit.click();
+  await expect(consent).toBeFocused();
+  await consent.check();
+  await page.getByRole('button',{name:'미리보기 검토'}).click();
+  const summary=page.getByLabel('입금완료 금액 확인',{exact:true});
+  await expect(summary).toContainText('66,000',{timeout:65000});
+  expect((await readErpInventory(fixtures.companyA)).balances).toEqual([{quantity:10,value:1000}]);
+  await memo.fill('입금 재확인');
+  await expect(summary).toHaveCount(0);
+  await commit.click();
+  await expect(page.getByRole('heading',{name:'출고 확정 완료'})).toBeVisible({timeout:65000});
+  await expect(summary).toContainText('66,000 → 0');
+  await expect(commit).toBeDisabled();
+  expect((await readErpInventory(fixtures.companyA)).balances).toEqual([{quantity:8,value:800}]);
+  const report=await call('manageErpFinance',{action:'settlementReport',to:'2026-11-12'});
+  expect(report.documents).toHaveLength(1);
+  expect(report.documents[0]).toMatchObject({paymentTerms:'PAID',paymentStatus:'PAID',allocated:66000,balance:0});
+});
+
+test('ERP manual inbound and outbound preserve receipt prices, value inventory and prepare a statement on desktop and mobile', async ({ browser }, testInfo) => {
+  test.setTimeout(360000);
+  const foreignBefore = await readErpInventory(fixtures.companyB), actor = await actorFor(browser, testInfo);
+  const call = await prepareMovementFixture(actor);
   await actor.page.goto('/#/erp?menu=stock&view=items');await openErpItemDetails(actor.page);
   await expect(actor.page.getByRole('button', { name: '입고등록', exact: true })).toBeVisible();
   await actor.page.getByRole('button', { name: '0001 입고등록', exact: true }).click();await openErpMovementDetails(actor.page);
@@ -802,7 +858,12 @@ test('ERP inbound item search keeps new registration first and selects partial m
   await call('manageErp',{action:'save',kind:'warehouses',id:'warehouse',expectedRevision:0,values:{code:'WH-01',name:'본사 창고',active:true,address:'',notes:''}});
   await call('manageErp',{action:'save',kind:'partners',id:'supplier',expectedRevision:0,values:{code:'SUPPLIER',name:'입고 검색 검증 거래처',active:true,country:'KR',type:'SUPPLIER',notes:''}});
   const before=await readErpInventory(fixtures.companyA);
-  await page.goto('/#/erp?menu=inbound&view=inbound');await openErpMovementDetails(page);const picker=page.getByRole('combobox',{name:'등록 품목 선택 *',exact:true}),list=page.getByRole('listbox',{name:'품목 검색 결과',exact:true});
+  await page.goto('/#/erp?menu=inbound&view=inbound');
+  const quickPicker=page.getByRole('combobox',{name:'등록 품목 선택 *',exact:true});
+  await quickPicker.fill('신규입고');
+  await page.getByRole('option',{name:'신규 품목 등록',exact:true}).click();
+  await expect(page.getByLabel('품목코드 *',{exact:true})).toBeEditable();
+  const picker=page.getByRole('combobox',{name:'등록 품목 선택 *',exact:true}),list=page.getByRole('listbox',{name:'품목 검색 결과',exact:true});
   await picker.fill('322');await expect(list.getByRole('option')).toHaveCount(3);await expect(list.getByRole('option').first()).toHaveAccessibleName('신규 품목 등록');await expect(list.getByRole('option',{name:/SEARCH-SET|SG-OFF/})).toHaveCount(0);
   await picker.press('ArrowDown');await picker.press('ArrowDown');await picker.press('Enter');await expect(page.getByLabel('품목코드 *',{exact:true})).toHaveValue('SG-9000');await expect(page.getByLabel('규격',{exact:true})).toHaveValue('OMR322BK');
   await picker.fill('9001');await expect(list.getByRole('option')).toHaveCount(2);await list.getByRole('option',{name:/SG-9001/}).click();await expect(page.getByLabel('품목명 *',{exact:true})).toHaveValue('OMR322WT 화이트 장치');

@@ -1,3 +1,4 @@
+import { quickLineAmounts } from '../utils/erpQuickMovement';
 import { erpAccessOf, erpCanAdmin } from '../utils/erpAccess';
 import { ErpBundleEstimate } from './ErpBundleEstimate';
 import { ErpItemPicker } from './ErpItemPicker';
@@ -19,6 +20,7 @@ import { Sparkles, Layers, Plus, Trash2, CheckCircle2 } from 'lucide-react';
 
 const number = (value: number | null | undefined) => value == null ? '—' : value.toLocaleString('ko-KR', { maximumFractionDigits: 4 });
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+const emptyPayment: PaymentOptions = { receiptMode: 'REUSE_FIRST', confirmNew: false, notes: '' };
 type Line = ManualLine & { key: string; itemId: string };
 
 function lineFor(item?: ErpRecord | null, direction?: '입고' | '출고'): Line {
@@ -86,7 +88,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
   const [cursors, setCursors] = useState<Partial<Record<'items' | 'warehouses' | 'partners', ErpCursor | null>>>({});
   const [allowNewItems, setAllowNewItems] = useState(false), [allowNewPartners, setAllowNewPartners] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState<'' | 'CREDIT' | 'PAID'>(direction === '출고' ? 'CREDIT' : '');
-  const [paymentOptions, setPaymentOptions] = useState<PaymentOptions>({ receiptMode: 'REUSE_FIRST', confirmNew: false, notes: '' });
+  const [paymentOptions, setPaymentOptions] = useState<PaymentOptions>(emptyPayment);
   const [lots, setLots] = useState<CustodyLot[]>([]);
   const [job, setJob] = useState<ErpImport | null>(null), [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(true), [error, setError] = useState('');
   const live = useRef(true), lock = useRef(false), attempt = useRef(crypto.randomUUID()), title = useRef<HTMLHeadingElement>(null);
@@ -136,17 +138,19 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
   }
 
   const resolveVatMode = (line: Pick<Line, 'taxType' | 'vatMode'>): ManualLine['vatMode'] => {
-    if (line.taxType === '면세' || line.vatMode === 'EXEMPT') return 'EXEMPT';
-    if (line.taxType === '영세' || line.vatMode === 'ZERO') return 'ZERO';
-    if (entryMode === 'quick') {
-      return priceBasis === '세금포함' ? 'INCLUDED' : 'EXCLUDED';
-    }
-    return line.vatMode || (priceBasis === '세금포함' ? 'INCLUDED' : 'EXCLUDED');
+    if (entryMode === 'standard' && line.vatMode) return line.vatMode;
+    if (line.taxType === '면세') return 'EXEMPT';
+    if (line.taxType === '영세') return 'ZERO';
+    return priceBasis === '세금포함' ? 'INCLUDED' : 'EXCLUDED';
   };
 
-  async function preview() {
+  function buildMovement(): ManualMovement {
     if (lines.some(line => !line.itemId)) throw new Error(`${direction}할 품목을 목록에서 선택${direction === '입고' ? '하거나 신규 품목 등록을 선택' : ''}해 주세요.`);
     if (direction === '출고' && !paymentStatus) throw new Error('외상출고 또는 입금완료 후 출고를 선택해 주세요.');
+    if (entryMode === 'quick') {
+      const invalid = quickRows.findIndex(row => !row.valid);
+      if (invalid >= 0) throw new Error(`${invalid + 1}번 품목의 수량과 단가를 확인해 주세요. 수량은 0보다 크게, 단가는 0 이상으로 소수점 네 자리까지 입력할 수 있습니다.`);
+    }
     const movement: ManualMovement = {
       direction, date, warehouseId, ...(partnerId === 'NEW' ? { partner: newPartner } : { partnerId }), currency, exchangeRate, priceBasis,
       ...(direction === '출고' ? { payment: paymentStatus === 'PAID' ? { status: 'PAID', ...paymentOptions } : { status: 'CREDIT' } } : {}),
@@ -156,41 +160,39 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
       })),
       allowNewItems, allowNewPartners
     };
-    const result = await api.manualPreview(companyId, attempt.current, movement);
+    return movement;
+  }
+
+  async function preview() {
+    const result = await api.manualPreview(companyId, attempt.current, buildMovement());
     if (live.current) { setJob(result.import); setConfirmed(false); }
   }
 
   async function quickCommit() {
-    if (lines.some(line => !line.itemId)) throw new Error(`${direction}할 품목을 목록에서 선택해 주세요.`);
-    if (!warehouseId) throw new Error(`${direction} 창고를 선택해 주세요.`);
-    if (!partnerId) throw new Error('거래처를 선택해 주세요.');
-    if (lines.some(line => !line.quantity || Number(line.quantity) <= 0)) throw new Error('모든 품목의 수량을 0보다 큰 숫자로 입력해 주세요.');
-    if (lines.some(line => !line.price || Number(line.price) < 0)) throw new Error('모든 품목의 단가를 올바르게 입력해 주세요.');
-
-    const effectivePayment = direction === '출고'
-      ? (paymentStatus === 'PAID' ? { status: 'PAID' as const, ...paymentOptions } : { status: 'CREDIT' as const })
-      : undefined;
-
-    const movement: ManualMovement = {
-      direction, date, warehouseId, ...(partnerId === 'NEW' ? { partner: newPartner } : { partnerId }), currency, exchangeRate, priceBasis,
-      ...(effectivePayment ? { payment: effectivePayment } : {}),
-      lines: lines.map(({ code, name, specification, unit, taxType, quantity, price, notes, fulfillment, custodyLotId, borrowValue, amountMode, totalAmount, vatMode }) => ({
-        code, name, specification, unit, taxType, quantity, price: amountMode === 'TOTAL' ? '' : price, ...(amountMode === 'TOTAL' ? { amountMode, totalAmount } : {}),
-        notes, ...(direction === '출고' ? { vatMode: resolveVatMode({ taxType, vatMode }) } : {}), fulfillment: fulfillment || 'DIRECT', ...(fulfillment === 'BORROW' ? { custodyLotId, borrowValue } : {})
-      })),
-      allowNewItems, allowNewPartners
-    };
-
-    const previewResult = await api.manualPreview(companyId, attempt.current, movement);
+    const expected = erpScope(companyId, 'operator');
+    const previewResult = await api.manualPreview(companyId, attempt.current, buildMovement());
+    if (!live.current || erpScope(companyId, 'operator') !== expected) return;
     if (!previewResult.import.preview.canCommit) {
-      if (live.current) {
-        setJob(previewResult.import);
-        setConfirmed(false);
-      }
+      setJob(previewResult.import);
+      setConfirmed(false);
       throw new Error('수정할 항목이 있습니다. 아래 미리보기 오류 내용을 확인해 주세요.');
     }
 
-    const expected = erpScope(companyId, 'operator');
+    if (previewResult.import.status === 'COMMITTED') {
+      setJob(previewResult.import);
+      return;
+    }
+    const { rows, payment } = previewResult.import.preview;
+    const differs = (['supply', 'tax', 'total'] as const).some(key =>
+      rows.reduce((sum, row) => sum + (row[key] || 0), 0) !== quickTotals[key]);
+    if (differs || (payment?.status === 'PAID' && payment.reused > 0)) {
+      setJob(previewResult.import);
+      setConfirmed(false);
+      setError(differs
+        ? '입력 화면과 원장 계산 금액이 다릅니다. 아래 미리보기에서 확정 금액을 확인해 주세요.'
+        : '기등록 수금을 사용합니다. 아래 미리보기에서 배분 금액을 확인한 뒤 확정해 주세요.');
+      return;
+    }
     const commitResult = await api.commit(companyId, previewResult.import);
     if (live.current && erpScope(companyId, 'operator') === expected) {
       setJob(commitResult.import);
@@ -199,33 +201,60 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
   }
 
   const done = job?.status === 'COMMITTED', selected = lines[active], total = (field: 'supply' | 'tax' | 'total' | 'cost' | 'value') => job?.preview.rows.reduce((sum, row) => sum + (row[field] || 0), 0) || 0;
-  const quickTotals = lines.reduce(
-    (acc, line) => {
-      const q = Number(line.quantity) || 0;
-      const p = Number(line.price) || 0;
-      const gross = q > 0 && p >= 0 ? q * p : 0;
-      acc.qty += q;
-      if (gross > 0) {
-        const isTaxable = line.taxType === '과세';
-        if (priceBasis === '세금포함' && isTaxable) {
-          const supply = Math.round(gross / 1.1);
-          acc.supply += supply;
-          acc.tax += gross - supply;
-          acc.total += gross;
-        } else if (isTaxable) {
-          const tax = Math.round(gross * 0.1);
-          acc.supply += gross;
-          acc.tax += tax;
-          acc.total += gross + tax;
-        } else {
-          acc.supply += gross;
-          acc.total += gross;
-        }
+  const quickRows = lines.map(line => quickLineAmounts(line.quantity, line.price, line.taxType === '과세', priceBasis === '세금포함'));
+  const quickTotals = quickRows.reduce((sum, row) => ({
+    qty: sum.qty + row.qty,
+    supply: sum.supply + (row.valid ? row.supply : 0),
+    tax: sum.tax + (row.valid ? row.tax : 0),
+    total: sum.total + (row.valid ? row.total : 0)
+  }), { qty: 0, supply: 0, tax: 0, total: 0 });
+
+  const paidFields = direction === '출고' && paymentStatus === 'PAID' && <>
+    <p className="wf-muted">출고일을 기준으로 입금완료를 기록하고 해당 출고 문서에 배분합니다.</p>
+    <ErpPaymentOptions value={paymentOptions} onChange={patch => { changed(); setPaymentOptions(v => ({ ...v, ...patch })); }} />
+  </>;
+  const partnerConsent = partnerId === 'NEW' && <label className="erp-active-field">
+    <input type="checkbox" required checked={allowNewPartners} onChange={e => { changed(); setAllowNewPartners(e.target.checked); }} />
+    입력한 거래처를 이 회사에 저장하고 재사용합니다.
+  </label>;
+  const moreMasters = <div className="erp-actions">{(['warehouses', 'partners'] as const).filter(kind => cursors[kind]).map((kind, i) => <button key={kind} type="button" className="wf-btn" disabled={busy || done} onClick={() => void run(() => more(kind))}>{({ warehouses: '창고', partners: '거래처' })[kind]} 선택목록 더 보기<span className="erp-sr-only"> {i}</span></button>)}</div>;
+
+  function selectPartner(id: string) {
+    changed();
+    setPartnerId(id);
+    setAllowNewPartners(false);
+    setPaymentOptions(emptyPayment);
+  }
+
+  function selectPayment(status: typeof paymentStatus) {
+    changed();
+    setPaymentStatus(status);
+    setPaymentOptions(emptyPayment);
+  }
+
+  function switchMode(next: 'quick' | 'standard') {
+    if (next === entryMode) return;
+    if (next === 'quick') {
+      const taxable = lines.filter(l => l.itemId && l.taxType === '과세');
+      const needsDetails = lines.some(line => line.itemId === 'NEW' || line.amountMode === 'TOTAL' ||
+        (line.fulfillment && line.fulfillment !== 'DIRECT'));
+      const customTax = direction === '출고' && lines.some(line => {
+        if (!line.itemId) return false;
+        if (line.taxType === '면세') return line.vatMode !== 'EXEMPT';
+        if (line.taxType === '영세') return line.vatMode !== 'ZERO';
+        return !['INCLUDED', 'EXCLUDED'].includes(line.vatMode || '') || line.vatMode !== taxable[0]?.vatMode;
+      });
+      if (currency !== 'KRW' || needsDetails || customTax) {
+        setError('외화, 신규 품목, 총액, 보관·차용 또는 개별 과세 설정은 상세 회계에서 계속 입력해 주세요.');
+        return;
       }
-      return acc;
-    },
-    { qty: 0, supply: 0, tax: 0, total: 0 }
-  );
+      if (direction === '출고' && taxable.length) setPriceBasis(taxable[0].vatMode === 'INCLUDED' ? '세금포함' : '세금별도');
+    } else if (direction === '출고') {
+      setLines(current => current.map(line => ({ ...line, vatMode: resolveVatMode(line) })));
+    }
+    changed();
+    setEntryMode(next);
+  }
 
   return <div className="erp-movement" aria-busy={busy}>
     <section className="wf-panel">
@@ -245,7 +274,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
           type="button"
           className={`wf-btn ${entryMode === 'quick' ? 'wf-btn-primary' : ''}`}
           disabled={busy || done}
-          onClick={() => setEntryMode('quick')}
+          onClick={() => switchMode('quick')}
         >
           <Sparkles size={16} /> 간편 연속 {direction} (Quick)
         </button>
@@ -253,7 +282,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
           type="button"
           className={`wf-btn ${entryMode === 'standard' ? 'wf-btn-primary' : ''}`}
           disabled={busy || done}
-          onClick={() => setEntryMode('standard')}
+          onClick={() => switchMode('standard')}
         >
           <Layers size={16} /> 상세 회계 {direction} (Standard)
         </button>
@@ -266,16 +295,18 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
             <div className="erp-form-fields" style={{ marginBottom: '14px' }}>
               <label className="wf-field"><span>거래일 *</span><input ref={node => { controls.current.date = node; }} className="wf-input" type="date" required value={date} onChange={e => { changed(); setDate(e.target.value); }} /></label>
               <label className="wf-field"><span>{direction} 창고 *</span><select ref={node => { controls.current.warehouseId = node; }} className="wf-input" required value={warehouseId} onChange={e => { changed(); setWarehouseId(e.target.value); }}><option value="">창고 선택</option>{warehouses.filter(row => row.active).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
-              <label className="wf-field"><span>거래처 *</span><select ref={node => { controls.current.partnerId = node; }} className="wf-input" required value={partnerId} onChange={e => { changed(); setPartnerId(e.target.value); }}><option value="">거래처 선택</option><option value="NEW">새 거래처 입력</option>{partners.filter(row => row.active && (direction !== '출고' || row.type !== 'SUPPLIER')).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
+              <label className="wf-field"><span>거래처 *</span><select ref={node => { controls.current.partnerId = node; }} className="wf-input" required value={partnerId} onChange={e => selectPartner(e.target.value)}><option value="">거래처 선택</option><option value="NEW">새 거래처 입력</option>{partners.filter(row => row.active && (direction !== '출고' || row.type !== 'SUPPLIER')).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
               {direction === '출고' && (
                 <label className="wf-field">
                   <span>출고 결제방식 *</span>
-                  <select className="wf-input" required value={paymentStatus} onChange={e => { changed(); setPaymentStatus(e.target.value as typeof paymentStatus); }}>
+                  <select className="wf-input" required value={paymentStatus} onChange={e => selectPayment(e.target.value as typeof paymentStatus)}>
+                    <option value="" disabled>결제방식 선택</option>
                     <option value="CREDIT">외상출고 (월말정산/외상매출)</option>
                     <option value="PAID">입금완료 후 출고 (즉시수금)</option>
                   </select>
                 </label>
               )}
+              {paidFields}
               <label className="wf-field">
                 <span>단가 기준 (부가세) *</span>
                 <select aria-label="단가 기준" className="wf-input" value={priceBasis} onChange={e => { changed(); setPriceBasis(e.target.value); }}>
@@ -285,6 +316,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
               </label>
             </div>
 
+            {moreMasters}
             {partnerId === 'NEW' && (
               <div className="erp-form-fields" style={{ background: 'var(--wf-subtle, #f8fafc)', padding: '12px', borderRadius: '8px', marginBottom: '14px' }}>
                 {(['code', 'name', 'country', 'registrationNumber'] as const).map((key, i) => (
@@ -293,6 +325,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
                     <input className="wf-input" required={key === 'name' || key === 'country'} maxLength={[60, 120, 2, 80][i]} value={newPartner[key]} onChange={e => { changed(); setNewPartner(current => ({ ...current, [key]: e.target.value })); }} />
                   </label>
                 ))}
+                {partnerConsent}
               </div>
             )}
 
@@ -317,13 +350,9 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
                 </thead>
                 <tbody>
                   {lines.map((line, index) => {
-                    const qty = Number(line.quantity) || 0;
-                    const prc = Number(line.price) || 0;
-                    const gross = qty > 0 && prc >= 0 ? qty * prc : 0;
+                    const { valid, supply, tax } = quickRows[index];
                     const isTaxable = line.taxType === '과세';
-                    const isInclusive = priceBasis === '세금포함' && isTaxable;
-                    const supply = gross > 0 ? (isInclusive ? Math.round(gross / 1.1) : gross) : null;
-                    const tax = gross > 0 && supply != null ? (isInclusive ? gross - supply : (isTaxable ? Math.round(supply * 0.1) : 0)) : null;
+                    const free = valid && Number(line.price.replaceAll(',', '')) === 0;
                     return (
                       <tr key={line.key}>
                         <td style={{ textAlign: 'center' }}>{index + 1}</td>
@@ -334,7 +363,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
                             disabled={busy || done}
                             creating={line.itemId === 'NEW'}
                             excludeBundles={direction === '입고'}
-                            onCreate={direction === '입고' ? () => edit(index, { ...lineFor(null, direction), key: line.key, itemId: 'NEW' }) : undefined}
+                            onCreate={direction === '입고' ? () => { edit(index, { ...lineFor(null, direction), key: line.key, itemId: 'NEW' }); setEntryMode('standard'); } : undefined}
                             onClear={() => edit(index, { ...lineFor(null, direction), key: line.key })}
                             onSelect={item => {
                               setItems(current => [...current.filter(old => old.id !== item.id), item]);
@@ -351,6 +380,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
                             className="wf-input"
                             required
                             inputMode="decimal"
+                            aria-label={`${index + 1}번 수량`}
                             placeholder="수량"
                             style={{ width: '90px', textAlign: 'right' }}
                             disabled={busy || done}
@@ -363,6 +393,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
                             className="wf-input"
                             required
                             inputMode="decimal"
+                            aria-label={`${index + 1}번 단가`}
                             placeholder="단가"
                             style={{ width: '110px', textAlign: 'right' }}
                             disabled={busy || done}
@@ -371,10 +402,10 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
                           />
                         </td>
                         <td className="erp-number">
-                          {supply != null ? (
+                          {valid ? (
                             <div>
                               <div>{supply.toLocaleString('ko-KR')}원</div>
-                              {isTaxable && tax != null && (
+                              {isTaxable && (
                                 <small className="erp-cell-note" style={{ display: 'block', fontSize: '0.72rem', color: 'var(--wf-muted, #64748b)' }}>
                                   세 {tax.toLocaleString('ko-KR')}원 · 합 {(supply + tax).toLocaleString('ko-KR')}원
                                 </small>
@@ -386,7 +417,8 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
                           <input
                             className="wf-input"
                             maxLength={500}
-                            placeholder="비고 입력"
+                            required={free}
+                            placeholder={free ? '무상 사유 필수' : '비고 입력'}
                             style={{ width: '100%', minWidth: '110px' }}
                             disabled={busy || done}
                             value={line.notes}
@@ -438,10 +470,9 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
 
             <div className="erp-actions" style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '14px' }}>
               <button
-                type="button"
+                type="submit"
                 className="wf-btn"
                 disabled={busy || done}
-                onClick={() => void run(preview)}
               >
                 미리보기 검토
               </button>
@@ -449,7 +480,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
                 type="button"
                 className="wf-btn wf-btn-primary"
                 disabled={busy || done}
-                onClick={() => void run(quickCommit)}
+                onClick={event => { if (event.currentTarget.form?.reportValidity()) void run(quickCommit); }}
               >
                 <CheckCircle2 size={16} /> 원클릭 간편 {direction} 확정
               </button>
@@ -461,14 +492,14 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
             <fieldset className="erp-form-fields" disabled={busy || done}>
               <label className="wf-field"><span>거래일 *</span><input ref={node => { controls.current.date = node; }} className="wf-input" type="date" required value={date} onChange={e => { changed(); setDate(e.target.value); }} /></label>
               <label className="wf-field"><span>{direction} 창고 *</span><select ref={node => { controls.current.warehouseId = node; }} className="wf-input" required value={warehouseId} onChange={e => { changed(); setWarehouseId(e.target.value); }}><option value="">창고 선택</option>{warehouses.filter(row => row.active).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
-              <label className="wf-field"><span>거래처 *</span><select ref={node => { controls.current.partnerId = node; }} className="wf-input" required value={partnerId} onChange={e => { changed(); setPartnerId(e.target.value); }}><option value="">거래처 선택</option><option value="NEW">새 거래처 입력</option>{partners.filter(row => row.active && (direction !== '출고' || row.type !== 'SUPPLIER')).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
+              <label className="wf-field"><span>거래처 *</span><select ref={node => { controls.current.partnerId = node; }} className="wf-input" required value={partnerId} onChange={e => selectPartner(e.target.value)}><option value="">거래처 선택</option><option value="NEW">새 거래처 입력</option>{partners.filter(row => row.active && (direction !== '출고' || row.type !== 'SUPPLIER')).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
               {direction === '입고' && <label className="wf-field"><span>금액 기준 (단가·총액 공통) *</span><select aria-label="금액 기준" className="wf-input" value={priceBasis} onChange={e => { changed(); setPriceBasis(e.target.value); }}><option>세금별도</option><option>세금포함</option></select></label>}
               {partnerId === 'NEW' && <>{(['code', 'name', 'country', 'registrationNumber'] as const).map((key, i) => <label className="wf-field" key={key}><span>{['거래처 코드', '거래처명 *', '국가코드 *', '사업자 등록번호'][i]}</span><input className="wf-input" required={key === 'name' || key === 'country'} maxLength={[60, 120, 2, 80][i]} value={newPartner[key]} onChange={e => { changed(); setNewPartner(current => ({ ...current, [key]: e.target.value })); }} /></label>)}</>}
-              {direction === '출고' && <><label className="wf-field"><span>출고 입금상태 *</span><select className="wf-input" required value={paymentStatus} onChange={e => { changed(); setPaymentStatus(e.target.value as typeof paymentStatus); }}><option value="">입금상태 선택</option><option value="CREDIT">외상출고</option><option value="PAID">입금완료 후 출고</option></select></label>{paymentStatus === 'PAID' && <><p className="wf-muted">출고일을 기준으로 입금완료를 기록하고 해당 출고 문서에 배분합니다.</p><ErpPaymentOptions value={paymentOptions} onChange={patch => { changed(); setPaymentOptions(v => ({ ...v, ...patch })); }} /></>}</>}
+              {direction === '출고' && <><label className="wf-field"><span>출고 입금상태 *</span><select className="wf-input" required value={paymentStatus} onChange={e => selectPayment(e.target.value as typeof paymentStatus)}><option value="">입금상태 선택</option><option value="CREDIT">외상출고</option><option value="PAID">입금완료 후 출고</option></select></label>{paidFields}</>}
               <label className="wf-field"><span>통화</span><select className="wf-input" value={currency} onChange={e => { changed(); setCurrency(e.target.value); setExchangeRate(e.target.value === 'KRW' ? '1' : ''); }}>{['KRW', 'USD', 'EUR', 'JPY', 'CNY'].map(value => <option key={value}>{value}</option>)}</select></label>
               <label className="wf-field"><span>적용환율 (원/통화단위) *</span><input className="wf-input" required readOnly={currency === 'KRW'} inputMode="decimal" value={exchangeRate} onChange={e => { changed(); setExchangeRate(e.target.value); }} /></label>
             </fieldset>
-            <div className="erp-actions">{(['warehouses', 'partners'] as const).filter(kind => cursors[kind]).map((kind, i) => <button key={kind} type="button" className="wf-btn" disabled={busy || done} onClick={() => void run(() => more(kind))}>{({ warehouses: '창고', partners: '거래처' })[kind]} 선택목록 더 보기<span className="erp-sr-only"> {i}</span></button>)}</div>
+            {moreMasters}
             {lines.map((line, index) => <fieldset ref={node => { controls.current[`line-${line.key}`] = node; }} tabIndex={-1} className="erp-movement-line erp-form-fields" key={line.key} disabled={busy || done}><legend>{index + 1}. {line.name || '품목 선택'}</legend>
               <ErpItemPicker companyId={companyId} item={items.find(item => item.id === line.itemId) || null} disabled={busy || done} creating={line.itemId === 'NEW'} excludeBundles={direction === '입고'} onCreate={direction === '입고' ? () => edit(index, { ...lineFor(null, direction), key: line.key, itemId: 'NEW' }) : undefined} onClear={() => edit(index, { ...lineFor(null, direction), key: line.key })} onSelect={item => { setItems(current => [...current.filter(old => old.id !== item.id), item]); edit(index, { ...lineFor(item, direction), key: line.key }); }} />
               {(['code', 'name', 'specification', 'unit'] as const).map((key, i) => <label className="wf-field" key={key}><span>{['품목코드 *', '품목명 *', '규격', '단위 *'][i]}</span><input className="wf-input" value={line[key]} required={key !== 'specification'} readOnly={line.itemId !== 'NEW'} maxLength={[60, 120, 160, 20][i]} onChange={e => edit(index, { [key]: e.target.value })} /></label>)}
@@ -483,8 +514,8 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
             </fieldset>)}
             <fieldset disabled={busy || done} className="erp-movement-confirm">
               <button type="button" className="wf-btn" disabled={lines.length >= 50} onClick={() => { changed(); setLines(current => [...current, lineFor(null, direction)]); }}>품목 행 추가</button>
-              {direction === '입고' && <label className="erp-active-field"><input type="checkbox" checked={allowNewItems} onChange={e => { changed(); setAllowNewItems(e.target.checked); }} />신규 품목을 이 회사에 등록하는 데 동의합니다.</label>}
-              {partnerId === 'NEW' && <label className="erp-active-field"><input type="checkbox" checked={allowNewPartners} onChange={e => { changed(); setAllowNewPartners(e.target.checked); }} />입력한 거래처를 이 회사에 저장하고 재사용합니다.</label>}
+              {direction === '입고' && <label className="erp-active-field"><input type="checkbox" required={lines.some(line => line.itemId === 'NEW')} checked={allowNewItems} onChange={e => { changed(); setAllowNewItems(e.target.checked); }} />신규 품목을 이 회사에 등록하는 데 동의합니다.</label>}
+              {partnerConsent}
               <p className="wf-muted">재고가 없는 신규 회사의 첫 입고는 거래일 전날의 재고 0에서 시작합니다. 기존 재고가 있으면 먼저 Excel로 기초재고를 이관하세요.</p>
               <div className="erp-actions"><button type="submit" className="wf-btn wf-btn-primary">검증·미리보기</button></div>
             </fieldset>
