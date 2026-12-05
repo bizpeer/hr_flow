@@ -1,0 +1,37 @@
+.ap-kpi {
+  width:100%; margin-top:16px; padding:12px 14px; box-sizing:border-box;
+  border:1px solid var(--wf-border); border-radius:10px; background:var(--wf-surface,#fff);
+  color:var(--wf-text); text-align:left; font:inherit; font-size:14px; overflow-wrap:anywhere;
+}
+.ap-open { cursor:pointer; }
+.ap-open:hover { border-color:var(--wf-primary-800); background:var(--wf-primary-50); }
+.ap-open:focus-visible, .ap-dialog button:focus-visible { outline:3px solid var(--wf-primary-800); outline-offset:2px; }
+.ap-heading,.ap-header,.ap-total { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.ap-heading { font-weight:650; }
+.ap-heading>span { display:inline-flex; align-items:center; color:var(--wf-primary-800); font-size:13px; }
+.ap-open b,.ap-dialog b { display:block; color:var(--wf-primary-800); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.ap-open b { font-size:clamp(18px,1.5vw,24px); margin:6px 0 3px; }
+.ap-note { font-size:13px; font-weight:400; line-height:1.6; color:var(--wf-muted); }
+.ap-dialog {
+  width:min(650px,94vw); max-height:88dvh; padding:0; margin:auto;
+  border:1px solid var(--wf-border); border-radius:16px; color:var(--wf-text);
+  background:var(--wf-surface,#fff); box-shadow:0 20px 70px #131a2933;
+}
+.ap-dialog[open] { display:flex; flex-direction:column; }
+.ap-dialog::backdrop { background:#10182780; }
+.ap-header,.ap-footer { padding:14px 20px; }
+.ap-header { border-bottom:1px solid var(--wf-border); }
+.ap-header h3,.ap-row h4 { margin:0; }
+.ap-header button { min-width:44px; min-height:44px; }
+.ap-footer { border-top:1px solid var(--wf-border); text-align:right; }
+.ap-body { display:grid; gap:14px; overflow:auto; overscroll-behavior:contain; padding:20px; overflow-wrap:anywhere; }
+.ap-total { justify-content:flex-start; gap:8px 24px; font-size:24px; }
+.ap-row { padding:16px; border:1px solid var(--wf-border); border-radius:10px; }
+.ap-row dl { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:14px 0 0; font-variant-numeric:tabular-nums; }
+.ap-row dt { font-size:13px; color:var(--wf-muted); }
+.ap-row dd { margin:4px 0 0; font-size:14px; }
+@media(max-width:580px) {
+  .ap-row dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .ap-header,.ap-body,.ap-footer { padding:14px; }
+  .ap-footer button { width:100%; }
+}

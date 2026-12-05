@@ -675,6 +675,7 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await expect(dashboard.getByRole('article').filter({hasText:'재고자산'}).getByText('2,250원',{exact:true})).toBeVisible({timeout:65000});
   await expect(dashboard.getByRole('article').filter({hasText:'당월 순매출'}).getByText('1,500원',{exact:true})).toBeVisible();
   await expect(dashboard.getByRole('article').filter({hasText:'당월 순매입'}).getByText('2,000원',{exact:true})).toBeVisible();
+  await expect(dashboard.getByRole('button',{name:/미지급금.*0원/})).toBeVisible({timeout:65000});
   const monthlyBook=await financeExportDownload(actor.page,dashboard.getByRole('button',{name:'월별 보고서 Excel',exact:true}),'xlsx');
   expect(monthlyBook.find(s=>s.sheet==='월별 요약').data.find(r=>r[0]==='재고자산')[1]).toBe(2250);expect(monthlyBook.find(s=>s.sheet==='매출내역').data[1][5]).toBe(1500);
   await financeExportDownload(actor.page,dashboard.getByRole('button',{name:'월별 보고서 PDF·인쇄',exact:true}),'pdf');
@@ -729,6 +730,18 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   expect(bookAP.find(s=>s.sheet==='매입 지급 상세').data).toHaveLength(5);
   expect(JSON.stringify(bookAP)).not.toContain('private-supplier-note');
   await financeExportDownload(actor.page,statement.getByRole('button',{name:'월간 정산서 PDF·인쇄'}),'pdf');
+  await actor.page.getByRole('button',{name:'ERP 월별 대시보드',exact:true}).click();
+  await dashboard.getByLabel('대시보드 조회 월').fill('2026-11');
+  await dashboard.getByRole('button',{name:'월별 조회',exact:true}).click();
+  const payable=dashboard.getByRole('button',{name:/미지급금.*1,500원/});
+  await payable.click({timeout:65000});
+  const detail=actor.page.getByRole('dialog',{name:'거래처별 미지급금'});
+  await expect(detail).toContainText('직접 거래처');
+  await expect(detail).toContainText('2,900원');
+  await expect(detail).toContainText('2,200원');
+  await actor.page.screenshot({path:testInfo.outputPath('erp-dashboard-payable.png')});
+  await actor.page.keyboard.press('Escape');
+  await expect(payable).toBeFocused();
   expect(await readErpInventory(fixtures.companyB)).toEqual(foreignBefore);
 });
 
