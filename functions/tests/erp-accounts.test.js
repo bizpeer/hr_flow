@@ -468,25 +468,27 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     await pendingItem();const next=await openingPreview();await save('warehouses','wh',{code:'WH',name:'본사',address:'',notes:'',active:false},1);await reject(commitMovement(next));assert.equal((await records('erpMovements')).length,0);
     await reset(false);await pendingItem();const stale=await openingPreview();await post('입고',[line('PART','1','10')]);await reject(commitMovement(stale));assert.equal((await stock('part')).quantity,1);
   });
-  await t.test('collection plans retain due dates and monetary balances while preserving historical owner snapshots',async()=>{
+  await t.test('collection plans retain due dates and monetary balances without assigning staff',async()=>{
     await reset();await db.doc('UserProfile/member').update({name:'회수 담당'});await post('출고',[line('PART','1','100')]);const doc=(await settlements()).documents[0];
     await settle(await settlementPreview({type:'TERMS',documentId:doc.id,dueDate:'2026-11-12'}));
-    const follow=await settlementPreview({type:'FOLLOW_UP',documentId:doc.id,date:'2026-11-13',expectedDate:'2026-11-14',assigneeId:'member',notes:'첫 회수 약속'});const duplicate=await Promise.all([settle(follow),settle(follow)]);assert.equal(duplicate.filter(r=>r.idempotent).length,1);
-    assert.equal((await settlements()).documents[0].assigneeId,'');let r=await settlements('2026-11-15');assert.equal(r.documents[0].dueDate,'2026-11-12');assert.equal(r.documents[0].overdueDays,3);assert.equal(r.documents[0].promiseOverdueDays,1);assert.equal(r.documents[0].assigneeName,'회수 담당');assert.equal(r.documents[0].balance,110);
+    const follow=await settlementPreview({type:'FOLLOW_UP',documentId:doc.id,date:'2026-11-13',expectedDate:'2026-11-14',assigneeId:'',notes:'첫 회수 약속'});const duplicate=await Promise.all([settle(follow),settle(follow)]);assert.equal(duplicate.filter(r=>r.idempotent).length,1);
+    assert.equal((await settlements()).documents[0].assigneeId,'');let r=await settlements('2026-11-15');assert.equal(r.documents[0].dueDate,'2026-11-12');assert.equal(r.documents[0].overdueDays,3);assert.equal(r.documents[0].promiseOverdueDays,1);assert.equal(r.documents[0].assigneeName,'');assert.equal(r.documents[0].balance,110);
     // Follow-up management must not advance or lock the financial posting date.
     await commit(finance,await preview(finance,payment({amount:'10'})));assert.equal((await settlements('2026-11-15')).documents[0].balance,110);assert.equal((await report()).rows[0].balance,100);
-    await settle(await settlementPreview({type:'FOLLOW_UP',documentId:doc.id,date:'2026-11-15',expectedDate:'2026-11-14',assigneeId:'admin',notes:'경과된 약속일 유지·담당 재배정'}));
-    await db.doc('UserProfile/admin').update({name:'변경된 이름'});r=await settlements('2026-11-15');assert.equal(r.documents[0].assigneeName,'이름 미등록');assert.equal(r.followUps.length,2);
-    await settle(await settlementPreview({type:'FOLLOW_UP',documentId:doc.id,date:'2026-11-16',expectedDate:'',assigneeId:'',notes:'회수 일정 재협의'}));assert.equal((await settlements('2026-11-16')).documents[0].assigneeId,'');assert.equal((await settlements('2026-11-14')).documents[0].assigneeId,'member');
+    await settle(await settlementPreview({type:'FOLLOW_UP',documentId:doc.id,date:'2026-11-16',expectedDate:'',assigneeId:'',notes:'회수 일정 재협의'}));
+    assert.equal((await settlements('2026-11-16')).documents[0].expectedDate,'');
+    assert.equal((await settlements('2026-11-14')).documents[0].expectedDate,'2026-11-14');
   });
-  await t.test('collection assignment rejects foreign or departed staff and rechecks staff status at commit',async()=>{
-    await reset();await post('출고',[line('PART','1','100')]);const doc=(await settlements()).documents[0],input={type:'FOLLOW_UP',documentId:doc.id,expectedDate:'2026-11-13',assigneeId:'member'};
-    for(const assigneeId of ['foreign','root','missing'])await reject(settlementPreview({...input,assigneeId}));
-    await reject(settlementPreview({...input,expectedDate:'2026-11-11'}),'invalid-argument');await reject(settlementPreview({...input,dueDate:'2026-12-01'}),'invalid-argument');
-    const pending=await settlementPreview(input);await db.doc('UserProfile/member').update({status:'RESIGNED'});await reject(settle(pending));assert.equal((await records('erpSettlements')).length,0);
-    await db.doc('UserProfile/member').update({status:'ACTIVE'});await settle(await settlementPreview(input));await db.doc('UserProfile/member').update({status:'RESIGNED'});
-    const report=await settlements();assert.equal(report.documents[0].assigneeId,'member');assert.equal(report.documents[0].assigneeActive,false);assert.equal(report.assignees.some(p=>p.id==='member'),false);
-    await reject(settlementPreview(input));await settle(await settlementPreview({...input,assigneeId:'admin'}));assert.equal((await settlements()).documents[0].assigneeActive,true);
+  await t.test('collection assignment is retired for all staff and old pending jobs',async()=>{
+    await reset();await post('출고',[line('PART','1','100')]);
+    const doc=(await settlements()).documents[0],input={type:'FOLLOW_UP',documentId:doc.id,expectedDate:'2026-11-13',assigneeId:''};
+    for(const assigneeId of ['member','admin','foreign','root','missing'])await reject(settlementPreview({...input,assigneeId}));
+    await reject(settlementPreview({...input,expectedDate:'2026-11-11'}),'invalid-argument');
+    const pending=await settlementPreview(input);
+    await db.doc('companies/a/erpSettlementJobs/'+pending.id).update({'input.assigneeId':'member'});
+    await reject(settle(pending));
+    assert.equal((await records('erpSettlements')).length,0);
+    assert.deepEqual((await settlements()).assignees,[]);
   });
   await t.test('paid multi-line shipments atomically record one gross receipt and allocation with stock and sales',async()=>{
     await reset();await post('입고',[line('PART2','4','50')]);
@@ -674,7 +676,7 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
   await t.test('partner statements reconcile currencies, unallocated receipts and credits without exposing internal notes',async()=>{
     await reset();await post('출고',[line('PART','2','100')]);const sale=(await settlements()).documents[0];
     await post('출고',[line('PART','1','2')],{currency:'USD',exchangeRate:'1300'});await commit(finance,await preview(finance,payment({amount:'100',reference:'PRIVATE-BANK-REF',notes:'PRIVATE-RECEIPT-NOTE'})));
-    await settle(await settlementPreview({type:'TERMS',documentId:sale.id,dueDate:'2026-11-12'}));await settle(await settlementPreview({type:'FOLLOW_UP',documentId:sale.id,expectedDate:'2026-11-20',assigneeId:'admin',notes:'PRIVATE-FOLLOW-UP'}));
+    await settle(await settlementPreview({type:'TERMS',documentId:sale.id,dueDate:'2026-11-12'}));await settle(await settlementPreview({type:'FOLLOW_UP',documentId:sale.id,expectedDate:'2026-11-20',assigneeId:'',notes:'PRIVATE-FOLLOW-UP'}));
     const to='2026-11-13',source=await settlements(to),input={action:'statementExport',to,partnerId:'buyer',snapshot:source.snapshot,format:'DATA'},out=await finance(req(input));
     const totals=out.sections[0].rows;assert.deepEqual(totals.find(r=>r[0]==='KRW'),['KRW',220,100,220,100,120,220]);assert.deepEqual(totals.find(r=>r[0]==='USD'),['USD',2.2,0,2.2,0,2.2,0]);
     assert.equal(out.sections[1].rows.find(r=>r[1]===sale.documentNo)[7],1);assert.equal(out.sections[2].rows[0][3],100);

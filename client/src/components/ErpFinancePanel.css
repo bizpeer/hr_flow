@@ -1,0 +1,14 @@
+.ar-simple .ar-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.ar-simple .ar-entry { margin:16px 0; padding:16px; border:1px solid var(--wf-border); border-radius:12px; }
+.ar-simple .ar-entry h3 { margin:0 0 12px; scroll-margin-top:100px; }
+.ar-simple summary { cursor:pointer; padding:8px 0; }
+.ar-simple table.erp-table { width:100%; min-width:0; margin-top:12px; }
+.ar-simple .erp-table :is(td,th) { white-space:normal; overflow-wrap:anywhere; }
+.ar-simple .erp-table .erp-number { text-align:right; font-variant-numeric:tabular-nums; font-weight:600; white-space:nowrap; }
+.ar-simple .erp-table td:has(button) { width:1%; white-space:nowrap; }
+.ar-simple .wf-panel { min-width:0; overflow-x:auto; }
+@media(max-width:560px) {
+  .ar-simple .erp-table :is(td,th) { padding:10px 5px; font-size:13px; }
+  .ar-simple .erp-table button { padding:8px; }
+  .ar-simple .erp-form-fields { grid-template-columns:minmax(0,1fr); }
+}

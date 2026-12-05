@@ -241,7 +241,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
         <option value="BANK">계좌이체</option><option value="CARD">카드</option><option value="CASH">현금</option><option value="OTHER">기타</option>
       </select></label>
       <label className="erp-active-field"><input type="checkbox" required checked={paidConfirmed} onChange={e=>{changed();setPaidConfirmed(e.target.checked);}}/>입고일에 부가세 포함 전액을 지급했습니다. 입고 확정 시 지급 기록을 함께 저장합니다.</label>
-    </>:<p className="wf-muted">미지급으로 등록합니다. 부분 지급이나 다른 날짜의 지급은 미수금·수금 → 매입대금·미지급금에서 등록하세요.</p>}
+    </>:<p className="wf-muted">미지급으로 등록합니다. 부분 지급이나 다른 날짜의 지급은 입고 → 매입대금·미지급금에서 등록하세요.</p>}
   </>;
   const paidFields = direction === '출고' && paymentStatus === 'PAID' && <>
     <p className="wf-muted">출고일을 기준으로 입금완료를 기록하고 해당 출고 문서에 배분합니다.</p>
@@ -564,7 +564,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
     {!done && selected?.itemId && selected.itemId !== 'NEW' && items.find(item => item.id === selected.itemId)?.itemType !== 'BUNDLE' && <PriceHistory key={selected.itemId} companyId={companyId} itemId={selected.itemId} price={selected.amountMode === 'TOTAL' ? '총액 방식 (미리보기 확인)' : selected.price} currency={currency} priceBasis={direction === '출고' ? (selected.vatMode === 'INCLUDED' ? '세금포함' : '세금별도') : priceBasis} />}
     {job && <section className="wf-panel" aria-label="입출고 미리보기"><h3 ref={previewTitle} tabIndex={-1} className="wf-section-title">{done ? `${direction} 확정 완료` : `${direction} 미리보기`}</h3>
       {job.preview.purchasePayment && <p className="erp-notice">{job.preview.purchasePayment.status==='PAID'?'지급완료 · 입고일 전액 지급':'외상매입 · 미지급'} {purchaseMoney(job.preview.purchasePayment.amountMinor,job.preview.purchasePayment.currency)} {job.preview.purchasePayment.currency}</p>}
-      {job.preview.payment?.status === 'PAID' ? <ErpPaymentSummary value={job.preview.payment} /> : job.preview.payment?.status === 'CREDIT' ? <p className="erp-notice">외상출고 · 입금 확인 후 미수금·수금에서 입금완료로 전환하세요.</p> : null}
+      {job.preview.payment?.status === 'PAID' ? <ErpPaymentSummary value={job.preview.payment} /> : job.preview.payment?.status === 'CREDIT' ? <p className="erp-notice">외상출고 · 입금 확인 후 미수금·수금에서 입금을 등록하세요.</p> : null}
       {job.preview.rows.filter(r=>r.newItem||r.repaidQuantity).map(r=><p key={r.sourceRow} className="erp-notice">
         {r.code} · {r.name}{r.newItem?' · 신규 품목':''}
         {!!r.repaidQuantity&&<> · 자동 반환 {number(r.repaidQuantity)} · 미반환 {number(r.remainingBorrowed)} · 창고 순재고 {number(r.netQuantity)} {r.unit}</>}

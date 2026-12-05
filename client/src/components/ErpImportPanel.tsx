@@ -436,7 +436,7 @@ export function ErpImportPanel({ companyId, onInventory }: { companyId: string; 
 
           {type === 'BOOTSTRAP' && <p className="erp-form-wide wf-muted">
             <button type="button" className="wf-btn" onClick={()=>void run(async()=>{const file=await erpImportService.template(companyId,'BOOTSTRAP');if(live.current)downloadErpFile(file);})}><Download size={16}/> 기초 통합 이관 양식 받기</button>
-            <br/>기초미지급이관 시트에 거래처·통화별 잔액을 입력하세요. 미지급금만 추가하려면 미수금·수금 → 매입대금·미지급금 → 기초 미지급금 이관을 이용하세요.<br/>
+            <br/>기초미지급이관 시트에 거래처·통화별 잔액을 입력하세요. 미지급금만 추가하려면 입고 → 매입대금·미지급금 → 기초 미지급금 이관을 이용하세요.<br/>
             최초 이관은 빈 ERP 장부에 적용합니다. 기존 장부를 전체 교체하려면 미리보기에서 회사 ADMIN이 별도로 초기화를 확인해야 합니다.
           </p>}
 

@@ -1,69 +1,116 @@
-import {ErpSuppliers} from './ErpSuppliers';
-import {ErpPartnerMonth} from './ErpPartnerMonth';
-import {ErpCollectionPanel} from './ErpCollectionPanel';
-import type {CollectionTarget} from '../services/erpAccountService';
-import {ErpPaymentPanel} from './ErpPaymentPanel';
-import { ErpSettlementPanel } from './ErpSettlementPanel';
 import { useEffect, useRef, useState } from 'react';
-import { erpChoices, erpFinance as api, erpMoney as money, erpToday } from '../services/erpAccountService';
-import type { ReceiptInput, ReceiptJob, ReceivableReport } from '../services/erpAccountService';
-import type { ErpRecord } from '../services/erpService';
+import { erpFinance as api, erpMoney, erpToday } from '../services/erpAccountService';
+import type { CollectionJob, SettlementReport } from '../services/erpAccountService';
+import { allocateDeposit, deposits, outstanding, type Debt } from '../utils/erpReceivables';
 import { getErrorMessage } from '../utils/errors';
-const labels: Record<string, string> = { SALE: '출고 매출', SALES_RETURN: '판매 반품', CANCEL: '취소', RECEIPT: '수금', REFUND: '환불', OPENING_RECEIVABLE: '기초미수 이관', BANK: '계좌이체', CASH: '현금', CARD: '카드', OTHER: '기타' };
-export function ErpFinancePanel({companyId,onDocument}: {companyId: string;onDocument?:(documentNo:string)=>void}) {
-  const [collection,setCollection]=useState<{target:CollectionTarget;key:string}|null>(null),[legacyOpen,setLegacyOpen]=useState(false);
-  const collect=(target:CollectionTarget)=>setCollection({target,key:crypto.randomUUID()});
-  const [settlementVersion,setSettlementVersion] = useState(0);
-  const [from, setFrom] = useState('2000-01-01'), [to, setTo] = useState(erpToday), [filter, setFilter] = useState('');
-  const [partners, setPartners] = useState<ErpRecord[]>([]), [report, setReport] = useState<ReceivableReport | null>(null);
-  const [input, setInput] = useState<ReceiptInput>({type: 'REFUND', date: erpToday(), partnerId: '', currency: 'KRW', amount: '', method: 'BANK', reference: '', notes: ''});
-  const [job, setJob] = useState<ReceiptJob | null>(null), [confirm, setConfirm] = useState(false), [busy, setBusy] = useState(true), [error, setError] = useState('');
-  const live = useRef(true), lock = useRef(false), attempt = useRef(crypto.randomUUID());
-  useEffect(() => { let active=true;live.current = true; void Promise.all([erpChoices(companyId, 'partners'), api.report(companyId, '2000-01-01', erpToday())]).then(([p, r]) => {if (active) {setPartners(p); setReport(r);}}).catch(e => {if (active) setError(getErrorMessage(e));}).finally(() => {if (active) setBusy(false);}); return () => {active=false;live.current = false;}; }, [companyId]);
-  function change(patch: Partial<ReceiptInput>) {setLegacyOpen(true);setInput(v => ({...v, ...patch})); setJob(null); setConfirm(false); setError(''); attempt.current = crypto.randomUUID();}
-  async function run(work: () => Promise<void>) {if (busy || lock.current) return; lock.current = true; setBusy(true); setError(''); try {await work();} catch (e) {if (live.current) setError(getErrorMessage(e));} finally {lock.current = false; if (live.current) setBusy(false);}}
-  async function query() {const result = await api.report(companyId, from, to, filter); if (live.current) setReport(result);}
-  const done = job?.status === 'COMMITTED';
-  return <div className="erp-movement" aria-busy={busy}>
-    <ErpSuppliers key={'supplier-'+companyId} companyId={companyId} onSaved={()=>setSettlementVersion(v=>v+1)}/>
-    <ErpPartnerMonth key={companyId} companyId={companyId} refresh={settlementVersion}/>
-    <ErpPaymentPanel companyId={companyId} refreshKey={settlementVersion} onCollect={collect}/>
-    <section className="wf-panel" aria-label="거래처별 미수금"><h2 className="wf-section-title">거래처별 미수금·수금</h2>
-      <p className="wf-muted">출고·반품·취소를 반영한 부가세 포함 잔액입니다. 통화별로 구분하며, PDF 발행은 매출을 중복 생성하지 않습니다. 이전에 받은 돈은 수금 원장에 등록해야 반영됩니다.</p>
-      <form onSubmit={e => {e.preventDefault(); void run(query);}}><fieldset disabled={busy} className="erp-form-fields">
-        <label className="wf-field"><span>미수금 조회 시작일</span><input className="wf-input" type="date" required value={from} onChange={e => {setFrom(e.target.value); setReport(null);}} /></label>
-        <label className="wf-field"><span>미수금 조회 종료일</span><input className="wf-input" type="date" required value={to} onChange={e => {setTo(e.target.value); setReport(null);}} /></label>
-        <label className="wf-field"><span>조회 거래처</span><select className="wf-input" value={filter} onChange={e => {setFilter(e.target.value); setReport(null);}}><option value="">전체 거래처</option>{partners.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}</select></label>
-        <div className="erp-actions"><button className="wf-btn wf-btn-primary">미수금 조회</button></div>
-      </fieldset></form>
-      <div className="erp-table-scroll"><table className="erp-table"><caption>거래처·통화별 잔액</caption><thead><tr><th>거래처</th><th>통화</th><th>이월잔액</th><th>순매출액</th><th>부가세</th><th>청구합계</th><th>순수금액</th><th>미수잔액</th><th>처리</th></tr></thead><tbody>{report?.rows.map(r => <tr key={`${r.partnerId}:${r.currency}`}><td>{r.partnerName}</td><td>{r.currency}</td>{(['opening', 'sales', 'tax', 'billed', 'receipts', 'balance'] as const).map(k => <td key={k} className="erp-number">{money(r[k], r.currency)}</td>)}<td><button className="wf-btn" disabled={busy || r.balance === 0} onClick={() => r.balance<0?change({type:'REFUND',partnerId:r.partnerId,currency:r.currency,amount:'',sourceId:undefined}):collect({partnerId:r.partnerId,currency:r.currency})}>{r.balance < 0 ? '환불 등록' : '수금 등록'}</button></td></tr>)}</tbody></table></div>
-      {report && !report.rows.length && <p>조회 기간까지의 출고·수금 내역이 없습니다.</p>}
-      <p className="wf-muted">순수금액 = 수금 − 환불 ± 수금 취소. 음수 잔액은 판매 반품 등으로 고객에게 돌려줄 잔액입니다. 서로 다른 통화는 합산하지 않습니다.</p>
-    </section>
-    <button className="wf-btn wf-btn-primary" onClick={()=>collect({})}>수금 등록·기존 수금 재사용</button>
-    {collection&&<ErpCollectionPanel key={collection.key} companyId={companyId} target={collection.target} onDocument={onDocument} onSaved={async()=>{setSettlementVersion(v=>v+1);await query();}}/>}
-    <details open={legacyOpen} onToggle={e=>setLegacyOpen(e.currentTarget.open)}><summary>환불·수금 취소 관리</summary>
-    <section className="wf-panel" aria-label="환불·취소 등록"><h2 className="wf-section-title">환불·수금 취소</h2>
-      <form onSubmit={e => {e.preventDefault(); void run(async () => {const r = await api.preview(companyId, attempt.current, input.type === 'CANCEL' ? {type: input.type, date: input.date, notes: input.notes, sourceId: input.sourceId} : {type: input.type, date: input.date, notes: input.notes, partnerId: input.partnerId, currency: input.currency, amount: input.amount, method: input.method, reference: input.reference}); if (live.current) {setJob(r.job); setConfirm(false);}});}}>
-        <fieldset disabled={busy || done} className="erp-form-fields">
-          <label className="wf-field"><span>수금 처리유형</span><select className="wf-input" value={input.type} onChange={e => change({type: e.target.value as ReceiptInput['type']})}><option value="REFUND">환불</option>{input.sourceId && <option value="CANCEL">원수금·환불 취소</option>}</select></label>
-          <label className="wf-field"><span>수금 처리일 *</span><input className="wf-input" type="date" required value={input.date} onChange={e => change({date: e.target.value})} /></label>
-          {input.type !== 'CANCEL' && <><label className="wf-field"><span>수금 거래처 *</span><select className="wf-input" required value={input.partnerId} onChange={e => change({partnerId: e.target.value})}><option value="">선택</option>{partners.filter(p => p.active).map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}</select></label>
-            <label className="wf-field"><span>수금 통화</span><select className="wf-input" value={input.currency} onChange={e => change({currency: e.target.value})}>{['KRW', 'USD', 'EUR', 'JPY', 'CNY'].map(c => <option key={c}>{c}</option>)}</select></label>
-            <label className="wf-field"><span>수금·환불 금액 *</span><input className="wf-input" required inputMode="decimal" value={input.amount} onChange={e => change({amount: e.target.value})} /></label>
-            <label className="wf-field"><span>수금 방법</span><select className="wf-input" value={input.method} onChange={e => change({method: e.target.value})}>{['BANK', 'CASH', 'CARD', 'OTHER'].map(m => <option key={m} value={m}>{labels[m]}</option>)}</select></label>
-            <label className="wf-field"><span>거래 참조번호</span><input className="wf-input" maxLength={100} value={input.reference} onChange={e => change({reference: e.target.value})} /></label></>}
-          <label className="wf-field"><span>수금 처리 사유 *</span><input className="wf-input" required maxLength={500} value={input.notes} onChange={e => change({notes: e.target.value})} /></label>
-          <div className="erp-actions"><button className="wf-btn wf-btn-primary">수금 검증·미리보기</button></div>
-        </fieldset></form>
-      {job && <div aria-label="수금 미리보기"><p>{job.entry.partnerName} · {labels[job.entry.type]} {money(job.entry.amountMinor, job.entry.currency)} {job.entry.currency} · {job.entry.date}</p><p>미수잔액: {money(job.before, job.entry.currency)} → {money(job.after, job.entry.currency)} {job.entry.currency}</p>
-        {done ? <p role="status" className="erp-success">수금 원장 반영 완료</p> : <><label className="erp-active-field"><input type="checkbox" disabled={busy} checked={confirm} onChange={e => setConfirm(e.target.checked)} />거래처·통화·금액과 잔액을 확인했습니다.</label><button className="wf-btn wf-btn-primary" disabled={busy || !confirm} onClick={() => void run(async () => {const r = await api.commit(companyId, job); if (live.current) {setJob(r.job);setSettlementVersion(v=>v+1);} await query();})}>수금 처리 확정</button></>}
-        <button className="wf-btn" disabled={busy} onClick={() => change({type: 'REFUND', sourceId: undefined, amount: '', notes: ''})}>{done ? '새 환불 입력' : '입력 재검토'}</button></div>}
-    </section>
-    </details>
-    <ErpSettlementPanel companyId={companyId} refreshKey={settlementVersion} onCollect={collect} />
-    <section className="wf-panel"><h2 className="wf-section-title">매출·수금 상세 내역</h2><div className="erp-table-scroll"><table className="erp-table"><thead><tr><th>일자</th><th>거래처</th><th>유형·참조</th><th>청구금액</th><th>수금액</th><th>비고</th><th>처리</th></tr></thead><tbody>{report?.events.map(r => <tr key={r.id}><td>{r.date}</td><td>{r.partnerName}</td><td>{labels[r.kind] || r.kind}<small className="erp-cell-note">{r.documentNo}</small></td><td>{money(r.gross, r.currency)} {r.currency}</td><td>{money(r.receipt, r.currency)} {r.currency}</td><td>{labels[r.method || '']} {r.notes}</td><td>{['RECEIPT', 'REFUND'].includes(r.kind) && <button className="wf-btn" disabled={busy} onClick={() => change({type: 'CANCEL', sourceId: r.id, notes: '', date: erpToday()})}>수금·환불 취소</button>}</td></tr>)}</tbody></table></div>
-      {report?.nextOffset != null && <button className="wf-btn" disabled={busy} onClick={() => void run(async () => {const r = await api.report(companyId, from, to, filter, report.nextOffset!, report.snapshot); if (live.current) setReport({...r, events: [...report.events, ...r.events]});})}>상세 내역 더 보기</button>}</section>
-    {error && <p role="alert" className="erp-error">{error}</p>}{busy && <p role="status">미수금·수금 원장을 확인하고 있습니다.</p>}
+import './ErpFinancePanel.css';
+
+const money = (n:number,c:string) => erpMoney(n,c)+(c==='KRW'?'원':' '+c);
+
+function DepositForm({companyId,report,debt,close,saved}:{
+  companyId:string;report:SettlementReport;debt:Debt;close:()=>void;saved:(message:string)=>void;
+}) {
+  const [day,setDay]=useState(erpToday), [amount,setAmount]=useState(''), [method,setMethod]=useState('BANK');
+  const [posting,setPosting]=useState(''), [notes,setNotes]=useState(''), [distinct,setDistinct]=useState(false);
+  const [job,setJob]=useState<CollectionJob|null>(null), [error,setError]=useState(''), [busy,setBusy]=useState(false);
+  const lock=useRef(false), attempt=useRef(crypto.randomUUID()), heading=useRef<HTMLHeadingElement>(null);
+  useEffect(()=>{heading.current?.focus();},[]);
+  const earliest=[day,report.lastDate||''].sort().at(-1)!;
+  const date=posting||earliest;
+  function reset(){setJob(null);setDistinct(false);setError('');attempt.current=crypto.randomUUID();}
+  async function submit(){
+    if(lock.current)return;
+    lock.current=true;setBusy(true);setError('');
+    try {
+      if(job?.summary.canCommit){
+        const result=await api.commitCollection(companyId,job);
+        saved(debt.partnerName+' 입금 등록 완료 · 남은 미수금 '+money(result.job.summary.after,debt.currency));
+        return;
+      }
+      const result=await api.previewCollection(companyId,attempt.current,{
+        mode:'NEW',partnerId:debt.partnerId,currency:debt.currency,date,receivedDate:day,amount,method,
+        notes:notes.trim()||'미수금 입금 확인',reference:'',confirmDistinct:distinct,lines:allocateDeposit(report,debt,amount)
+      });
+      setJob(result.job);
+    } catch(e){setError(getErrorMessage(e));}
+    finally{lock.current=false;setBusy(false);}
+  }
+  return <form className="ar-entry" onSubmit={e=>{e.preventDefault();void submit();}}>
+    <h3 ref={heading} tabIndex={-1}>{debt.partnerName} 입금 등록</h3>
+    <fieldset disabled={busy||!!job?.summary.canCommit} className="erp-form-fields" onChange={reset}>
+      <label className="wf-field">입금일<input className="wf-input" type="date" required max={erpToday()} value={day} onChange={e=>setDay(e.target.value)}/></label>
+      <label className="wf-field">입금액 ({debt.currency==='KRW'?'원':debt.currency})<input className="wf-input" inputMode="decimal" required value={amount} onChange={e=>setAmount(e.target.value)}/></label>
+      <details className="erp-form-wide"><summary>입금 방법·메모·원장 반영일</summary>
+        <div className="erp-form-fields">
+          <label className="wf-field">입금 방법<select className="wf-input" value={method} onChange={e=>setMethod(e.target.value)}>
+            <option value="BANK">계좌이체</option><option value="CASH">현금</option><option value="CARD">카드</option><option value="OTHER">기타</option>
+          </select></label>
+          <label className="wf-field">메모<input className="wf-input" maxLength={500} value={notes} onChange={e=>setNotes(e.target.value)}/></label>
+          <label className="wf-field">원장 반영일<input className="wf-input" type="date" min={earliest} max={erpToday()} required value={date} onChange={e=>setPosting(e.target.value)}/></label>
+        </div>
+      </details>
+    </fieldset>
+    {date!==day&&<p>최근 거래일과 마감 상태를 확인해 주세요. 원장에는 {date}에 반영됩니다.</p>}
+    {job&&!job.summary.canCommit&&<div role="alert" className="erp-notice">같은 날짜와 금액의 입금이 있습니다. 기존 입금은 다시 등록하지 마세요.
+      <label className="erp-active-field"><input type="checkbox" disabled={busy} checked={distinct} onChange={e=>{setDistinct(e.target.checked);attempt.current=crypto.randomUUID();}}/>별도 입금임을 확인했습니다.</label>
+    </div>}
+    {job?.summary.canCommit&&<div role="status" className="erp-notice">{day} 입금 {money(job.summary.newReceipt,debt.currency)} · <strong>입금 후 잔액 {money(job.summary.after,debt.currency)}</strong>
+      <details><summary>자동 배분 {job.summary.lines.length}건 확인</summary>{job.summary.lines.map(l=><p key={l.documentId}>{l.documentNo} · {money(l.amountMinor,debt.currency)}</p>)}</details>
+    </div>}
+    {error&&<p role="alert" className="erp-error">{error}</p>}
+    <div className="erp-actions">
+      <button className="wf-btn wf-btn-primary" disabled={busy||!!(job&&!job.summary.canCommit&&!distinct)}>{job?.summary.canCommit?'입금 확정':'입금액 확인'}</button>
+      {job?.summary.canCommit&&<button type="button" className="wf-btn" disabled={busy} onClick={reset}>다시 입력</button>}
+      <button type="button" className="wf-btn" disabled={busy} onClick={close}>닫기</button>
+    </div>
+  </form>;
+}
+
+export function ErpFinancePanel({companyId}:{companyId:string}) {
+  const [report,setReport]=useState<SettlementReport|null>(null), [debt,setDebt]=useState<Debt|null>(null);
+  const [version,setVersion]=useState(0), [error,setError]=useState(''), [notice,setNotice]=useState('');
+  const [from,setFrom]=useState(''), [to,setTo]=useState(erpToday), [partner,setPartner]=useState('');
+  useEffect(()=>{
+    let live=true;
+    void api.settlements(companyId,erpToday()).then(r=>{if(live)setReport(r);})
+      .catch(e=>{if(live)setError(getErrorMessage(e));});
+    return ()=>{live=false;};
+  },[companyId,version]);
+  function refresh(message=''){
+    setDebt(null);setNotice(message);setError('');setReport(null);setVersion(v=>v+1);
+  }
+  const rows=report?outstanding(report):[], history=report?deposits(report):[];
+  const names=new Map<string,string>();
+  for(const r of [...history,...rows])if(!names.has(r.partnerId))names.set(r.partnerId,r.partnerName);
+  const invalid=!!to&&from>to;
+  const visible=history.filter(r=>(!partner||r.partnerId===partner)&&r.day>=from&&(!to||r.day<=to));
+  return <div className="erp-movement ar-simple">
+    {notice&&<p role="status" className="erp-success">{notice}</p>}
+    {error?<div role="alert" className="erp-error">{error} <button className="wf-btn" onClick={()=>refresh(notice)}>다시 조회</button></div>
+      :!report?<p role="status">미수잔액과 입금내역을 조회하고 있습니다.</p>:<>
+      <section className="wf-panel" aria-label="거래처별 미수금">
+        <div className="ar-heading"><h2 className="wf-section-title">미수잔액</h2>
+          <button className="wf-btn" disabled={!!debt} onClick={()=>refresh()}>새로고침</button></div>
+        <p className="wf-muted">{report.asOf} 기준 · 부가세 포함 · 잔액이 있는 거래처만 표시합니다.</p>
+        {debt&&<DepositForm companyId={companyId} report={report} debt={debt} close={()=>setDebt(null)} saved={message=>{setFrom('');setTo(erpToday());setPartner(debt.partnerId);refresh(message);}}/>}
+        {!rows.length?<p>받을 미수금이 없습니다.</p>:<table aria-label="미수잔액" className="erp-table"><thead><tr><th>거래처</th><th className="erp-number">남은 미수금</th><th>입금</th></tr></thead>
+          <tbody>{rows.map(r=><tr key={r.partnerId+':'+r.currency}><td>{r.partnerName}</td><td className="erp-number">{money(r.balance,r.currency)}</td>
+            <td><button className="wf-btn" disabled={!!debt} onClick={()=>{setNotice('');setDebt(r);}}>입금 등록</button></td></tr>)}</tbody></table>}
+      </section>
+      <section className="wf-panel" aria-label="입금내역"><h2 className="wf-section-title">입금내역</h2>
+        <div className="erp-form-fields">
+          <label className="wf-field">입금 시작일<input className="wf-input" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
+          <label className="wf-field">입금 종료일<input className="wf-input" type="date" value={to} onChange={e=>setTo(e.target.value)}/></label>
+          <label className="wf-field">입금 거래처<select className="wf-input" value={partner} onChange={e=>setPartner(e.target.value)}>
+            <option value="">전체 거래처</option>{[...names].sort((a,b)=>a[1].localeCompare(b[1],'ko')).map(([id,name])=><option key={id} value={id}>{name}</option>)}
+          </select></label>
+          <div className="erp-actions"><button className="wf-btn" onClick={()=>{setFrom('');setTo(erpToday());setPartner('');}}>전체 조회</button></div>
+        </div>
+        <p className="wf-muted">실제 입금일 기준입니다. 완납한 거래처도 조회되며 즉시수금 출고와 취소된 입금은 제외합니다.</p>
+        {invalid?<p role="alert">종료일을 시작일 이후로 선택해 주세요.</p>:!visible.length?<p role="status">해당 조건의 입금내역이 없습니다.</p>:
+          <table aria-label="거래처별 입금내역" className="erp-table"><thead><tr><th>입금일</th><th>거래처</th><th className="erp-number">입금액</th></tr></thead>
+            <tbody>{visible.map(r=><tr key={r.id}><td>{r.day}</td><td>{r.partnerName}</td><td className="erp-number">{money(r.amount,r.currency)}</td></tr>)}</tbody></table>}
+      </section>
+    </>}
   </div>;
 }

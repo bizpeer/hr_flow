@@ -23,15 +23,8 @@
 .ap-header { border-bottom:1px solid var(--wf-border); }
 .ap-header h3,.ap-row h4 { margin:0; }
 .ap-header button { min-width:44px; min-height:44px; }
-.ap-footer { border-top:1px solid var(--wf-border); text-align:right; }
 .ap-body { display:grid; gap:14px; overflow:auto; overscroll-behavior:contain; padding:20px; overflow-wrap:anywhere; }
-.ap-total { justify-content:flex-start; gap:8px 24px; font-size:24px; }
-.ap-row { padding:16px; border:1px solid var(--wf-border); border-radius:10px; }
-.ap-row dl { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin:14px 0 0; font-variant-numeric:tabular-nums; }
-.ap-row dt { font-size:13px; color:var(--wf-muted); }
-.ap-row dd { margin:4px 0 0; font-size:14px; }
+.ap-row { padding:8px 0; border-bottom:1px solid var(--wf-border); font-variant-numeric:tabular-nums; }
 @media(max-width:580px) {
-  .ap-row dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .ap-header,.ap-body,.ap-footer { padding:14px; }
-  .ap-footer button { width:100%; }
 }

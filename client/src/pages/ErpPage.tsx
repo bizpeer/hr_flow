@@ -25,6 +25,7 @@ const ErpControlPanel = lazy(() => import('../components/ErpControlPanel').then(
 const ErpDocumentsPanel = lazy(() => import('../components/ErpDocumentsPanel').then(module => ({ default: module.ErpDocumentsPanel })));
 const ErpTransferPanel = lazy(() => import('../components/ErpTransferPanel').then(module => ({ default: module.ErpTransferPanel })));
 const ErpMovementPanel = lazy(() => import('../components/ErpMovementPanel').then(module => ({ default: module.ErpMovementPanel })));
+const ErpFinanceTools = lazy(() => import('../components/ErpFinanceTools').then(module => ({ default: module.ErpFinanceTools })));
 const ErpFinancePanel = lazy(() => import('../components/ErpFinancePanel').then(module => ({ default: module.ErpFinancePanel })));
 const ErpDashboardPanel = lazy(() => import('../components/ErpDashboardPanel').then(module => ({ default: module.ErpDashboardPanel })));
 const ErpOpeningPanel = lazy(() => import('../components/ErpOpeningPanel').then(module => ({ default: module.ErpOpeningPanel })));
@@ -224,7 +225,8 @@ function ErpWorkspace({ companyId, companyName, canManage, access, route, initia
         view === 'closing' ? <Suspense fallback={<p role="status">마감 일정을 불러오고 있습니다.</p>}><ErpClosingPlanPanel companyId={companyId} initialMonth={route.source} /></Suspense> :
           view === 'access' || view === 'approvals' || view === 'close' || view === 'history' ? <Suspense fallback={<p role="status">관리 화면을 불러오고 있습니다.</p>}><ErpControlPanel companyId={companyId} initialTab={view} initialApprovalId={view === 'approvals' ? route.source : ''} embedded /></Suspense> :
             view === 'dashboard' ? <Suspense fallback={<p role="status">대시보드를 불러오고 있습니다.</p>}><ErpDashboardPanel key={companyId + route.source} initialInbox={route.source === 'inbox'} initialUnreviewed={route.source === 'unreviewed'} companyId={companyId} onFinance={() => openView('finance', 'receivables')} onLedger={() => openView('report', 'stock')} onHistory={() => openView('history', 'admin')} /></Suspense> :
-              view === 'finance' ? <Suspense fallback={<p role="status">미수금을 불러오고 있습니다.</p>}><ErpFinancePanel companyId={companyId} onDocument={source => openView('shipments', 'sales', source)} /></Suspense> :
+              view === 'suppliers' || view === 'monthly' || view === 'settlement' ? <Suspense fallback={<p role="status">정산 자료를 불러오고 있습니다.</p>}><ErpFinanceTools key={companyId+view} view={view} companyId={companyId} onDocument={source => openView('shipments','sales',source)} /></Suspense> :
+              view === 'finance' ? <Suspense fallback={<p role="status">미수금을 불러오고 있습니다.</p>}><ErpFinancePanel key={companyId} companyId={companyId} /></Suspense> :
                 view === 'shipments' ? <Suspense fallback={<p role="status">출고 문서를 불러오고 있습니다.</p>}><ErpShipmentsPanel companyId={companyId} initialDocumentNo={route.source} onFinance={() => openView('finance', 'receivables')} /></Suspense> :
                   view === 'custody' ? <Suspense fallback={<p role="status">보관·차용을 불러오고 있습니다.</p>}><ErpCustodyPanel companyId={companyId} initialBorrowingId={route.source} /></Suspense> :
                     view === 'opening' ? <Suspense fallback={<p role="status">기초재고를 불러오고 있습니다.</p>}><ErpOpeningPanel companyId={companyId} initialItemId={route.source} onInventory={showInventory} /></Suspense> :

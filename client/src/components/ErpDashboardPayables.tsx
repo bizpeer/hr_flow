@@ -22,7 +22,7 @@ function summarize(rows:PartnerMonthRow[]) {
   return {due, totals:[...totals], count:new Set(due.map(r=>r.partnerId)).size};
 }
 
-export function ErpDashboardPayables({dashboard,onFinance}:{dashboard:ErpDashboard;onFinance:()=>void}) {
+export function ErpDashboardPayables({dashboard}:{dashboard:ErpDashboard}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [search,setSearch]=useState('');
   const [result,setResult]=useState<{source:ErpDashboard;summary?:ReturnType<typeof summarize>;error?:string}>();
@@ -38,6 +38,11 @@ export function ErpDashboardPayables({dashboard,onFinance}:{dashboard:ErpDashboa
   if(result?.source!==dashboard)return <div className="ap-kpi" role="status">미지급금 조회 중…</div>;
   if(!result.summary)return <div className="ap-kpi" role="alert">미지급금 조회 실패 · {result.error} 월별 조회로 다시 시도하세요.</div>;
   const {due,totals,count}=result.summary;
+  const duplicateNames=new Set<string>(), seen=new Map<string,string>();
+  for(const row of due){
+    if(seen.has(row.partnerName)&&seen.get(row.partnerName)!==row.partnerId)duplicateNames.add(row.partnerName);
+    seen.set(row.partnerName,row.partnerId);
+  }
   const query=search.trim().toLowerCase();
   const matches=due.filter(r=>(r.partnerName+' '+r.code).toLowerCase().includes(query));
   return <>
@@ -54,17 +59,12 @@ export function ErpDashboardPayables({dashboard,onFinance}:{dashboard:ErpDashboa
       </div>
       <div className="ap-body">
         <div className="ap-note">{dashboard.asOf} 기준 · 부가세 포함 · 전체 {count}곳</div>
-        <div className="ap-total">{totals.map(([c,n])=><b key={c}>{amount(n,c)}</b>)}</div>
-        <div className="ap-note">전월 잔액과 기초 이관액에 당월 매입을 더하고 실제 지급액을 뺀 금액입니다. 환급받을 금액은 별도로 관리합니다.</div>
-        {count>1&&<input className="wf-input" type="search" aria-label="미지급 거래처 검색" placeholder="거래처명 또는 코드 검색" value={search} onChange={e=>setSearch(e.target.value)}/>}
+        {count>10&&<input className="wf-input" type="search" aria-label="미지급 거래처 검색" placeholder="거래처명 또는 코드 검색" value={search} onChange={e=>setSearch(e.target.value)}/>}
         {!matches.length&&<div role="status">{due.length?'일치하는 거래처가 없습니다.':'남은 미지급금이 없습니다.'}</div>}
         {matches.map(r=><section className="ap-row" key={JSON.stringify([r.partnerId,r.currency])}>
-          <div className="ap-heading"><h4>{r.partnerName} {r.code&&<span className="ap-note">· {r.code}</span>}</h4><b>{amount(r.payable,r.currency)}</b></div>
-          <dl>{([['전월 잔액',r.openingPayable],['기초 이관',r.importedPayable],['당월 매입',r.purchases],['당월 순지급',r.paid]] as const)
-            .map(([label,n])=><div key={label}><dt>{label}</dt><dd>{amount(n,r.currency)}</dd></div>)}</dl>
+          <div className="ap-heading"><h4>{r.partnerName} {duplicateNames.has(r.partnerName)&&r.code}</h4><b>{amount(r.payable,r.currency)}</b></div>
         </section>)}
       </div>
-      <div className="ap-footer"><button type="button" className="wf-btn wf-btn-primary" onClick={()=>{dialog.current?.close();onFinance();}}>미수금·수금에서 지급 관리</button></div>
     </dialog>
   </>;
 }

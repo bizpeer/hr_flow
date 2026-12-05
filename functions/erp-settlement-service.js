@@ -5,19 +5,13 @@ const { settlementReport, financeSnapshot } = require('./erp-settlement-model');
 const digits = currency => ['KRW','JPY'].includes(currency) ? 0 : 2;
 
 function createSettlementHandler({ db, now, context, load }) {
-  const activeAssignee=(profile,companyId)=>profile?.companyId===companyId&&(profile.status||'ACTIVE')==='ACTIVE'&&['ADMIN','SUB_ADMIN','MEMBER'].includes(profile.role);
-  async function directory(tx,parent) {
-    const users=await tx.get(db.collection('UserProfile').where('companyId','==',parent.id).limit(5001));
-    if(users.size>5000)fail('resource-exhausted','담당자 목록이 5,000명을 초과했습니다. 검색 조회를 요청해 주세요.');
-    return users.docs.filter(doc=>activeAssignee(doc.data(),parent.id)).map(doc=>({id:doc.id,name:M.text(doc.data().name||'이름 미등록','담당자 이름',120)})).sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
-  }
   async function plan(tx, parent, job) {
     const data = await load(tx,parent), input = job.input;
     const latest = input.type==='FOLLOW_UP' ? data.settlementState.followUpLastDate : [data.state.lastDate,data.ledger.lastDate,data.settlementState.lastDate].filter(Boolean).sort().at(-1);
     if (latest && input.date < latest) fail('failed-precondition', `마지막 매출·수금·배분 처리일 ${latest} 이후로 등록해 주세요.`);
     const report = settlementReport(data,input.date);
     const entry = {...input,companyId:parent.id,sequence:(data.settlementState.revision || 0)+1,createdAt:job.createdAt,createdBy:job.createdBy};
-    let summary,assigneeSnapshot=null;
+    let summary;
     if (input.type === 'ALLOCATE') {
       const receipt = report.receipts.find(row => row.id === input.receiptId && !row.cancelled);
       if (!receipt) fail('failed-precondition','취소되지 않은 기존 수금을 선택해 주세요.');
@@ -49,27 +43,25 @@ function createSettlementHandler({ db, now, context, load }) {
       const doc=report.documents.find(row=>row.id===input.documentId);
       if(!doc)fail('failed-precondition','확정된 출고 문서를 선택해 주세요.');
       if(input.expectedDate&&input.expectedDate<input.date&&input.expectedDate!==doc.expectedDate)fail('invalid-argument','새 회수 예정일은 관리 적용일 이후로 입력해 주세요.');
-      let assigneeName='';
-      if(input.assigneeId){
-        const snap=await tx.get(db.collection('UserProfile').doc(input.assigneeId)),profile=snap.data();
-        if(!snap.exists||!activeAssignee(profile,parent.id))fail('failed-precondition','같은 회사의 활성 담당자를 선택해 주세요.');
-        assigneeName=M.text(profile.name||'이름 미등록','담당자 이름',120);
-        assigneeSnapshot={id:snap.id,companyId:profile.companyId,status:profile.status||'ACTIVE',role:profile.role,name:assigneeName};
-      }
+      if(input.assigneeId)fail('failed-precondition','미수금 담당자 배정 기능이 종료되었습니다. 회수 예정일만 다시 등록해 주세요.');
+      const assigneeName='';
       Object.assign(entry,{partnerId:doc.partnerId,partnerName:doc.partnerName,currency:doc.currency,documentNo:doc.documentNo,assigneeName});
       summary={type:input.type,partnerName:doc.partnerName,currency:doc.currency,documentNo:doc.documentNo,previousExpectedDate:doc.expectedDate,expectedDate:input.expectedDate,previousAssigneeName:doc.assigneeName,assigneeName};
     }
-    return {entry,summary,state:data.settlementState,fingerprint:M.hash({input,data,entry,assigneeSnapshot})};
+    return {entry,summary,state:data.settlementState,fingerprint:M.hash({input,data,entry,assigneeSnapshot:null})};
   }
   return async (request,input,user,parent) => {
     if (input.action === 'settlementReport') {
       M.exactObject(input,['action','companyId','to','partnerId']);
       const to=M.date(input.to),partnerId=input.partnerId?master.identifier(input.partnerId):'';
       return db.runTransaction(async tx=>{
-        await context(request,tx);const data=await load(tx,parent),assignees=await directory(tx,parent);
+        await context(request,tx);const data=await load(tx,parent),assignees=[];
         const result={companyId:parent.id,snapshot:financeSnapshot(data,parent.id,to),...settlementReport(data,to,partnerId),assignees,followUpLastDate:data.settlementState.followUpLastDate||null,lastDate:[data.state.lastDate,data.ledger.lastDate,data.settlementState.lastDate].filter(Boolean).sort().at(-1)||null};
-        const activeIds=new Set(assignees.map(person=>person.id));
-        for(const doc of result.documents)doc.assigneeActive=!!doc.assigneeId&&activeIds.has(doc.assigneeId);
+        // Historical assignment snapshots remain in the ledger. No staff directory is needed.
+        const prepaid = new Set(result.documents.filter(d=>d.paymentTerms==='PAID').map(d=>d.id));
+        const immediate = new Set(data.paid.filter(r=>prepaid.has(r.sourceDocumentId)).map(r=>r.id));
+        for(const receipt of result.receipts) receipt.immediatePayment=immediate.has(receipt.id);
+        for(const doc of result.documents)doc.assigneeActive=false;
         if(Buffer.byteLength(JSON.stringify(result))>8e6)fail('resource-exhausted','문서 배분 조회가 너무 큽니다. 거래처별로 조회하거나 원장 분할 집계를 요청해 주세요.');
         return result;
       });
