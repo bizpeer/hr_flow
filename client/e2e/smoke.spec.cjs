@@ -1197,7 +1197,7 @@ test('ERP shipment workspace lets ERP manager collect, retry committed returns a
   await page.goto('/#/erp?menu=stock&view=items');await openErp(page, '출고.반품등록');
   const lookup=page.getByRole('region',{name:'출고 문서 조회',exact:true});await lookup.getByLabel('출고 시작일',{exact:true}).fill('2026-11-01');await lookup.getByLabel('출고 종료일',{exact:true}).fill('2026-11-30');await lookup.getByRole('button',{name:'출고 문서 조회',exact:true}).click();
   const statementLink=page.getByRole('link',{name:/WORKSPACE-001/});
-  await expect(statementLink).toHaveAttribute('href',/view=documents&source=WORKSPACE-001/);
+  await expect(statementLink).toHaveAttribute('href',/view=documents&source=WORKSPACE-001/,{timeout:65000});
   await page.getByRole('button',{name:'WORKSPACE-001 상세 보기',exact:true}).click();
   const detail=page.getByRole('region',{name:'선택 출고 문서',exact:true});await expect(detail.getByText('공급가액 1,500 + 부가세 150',{exact:true})).toBeVisible({timeout:65000});
   const receipt=page.getByRole('region',{name:'통합 수금 등록',exact:true});
@@ -1249,6 +1249,8 @@ test('ERP shipment workspace lets ERP manager collect, retry committed returns a
   await expect(correction.getByText(/매출액 변경 .*990 → 0원/)).toBeVisible({timeout:65000});
   await correction.getByRole('checkbox',{name:'사유와 전체 변동 내역을 확인했습니다.'}).check();
   await correction.getByRole('button',{name:'취소·반품·조정 확정'}).click();
+  await expect(detail.getByText('미지급 환불 1,320원',{exact:true})).toBeVisible({timeout:65000});
+  await expect(correction).toHaveCount(0,{timeout:65000});
   await detail.getByRole('button',{name:'환불 등록',exact:true}).click({timeout:65000});
   const refund=detail.getByRole('region',{name:'반품 후 정산',exact:true});
   await refund.getByRole('button',{name:'전액 환불 입력'}).click();

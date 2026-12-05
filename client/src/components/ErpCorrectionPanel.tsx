@@ -9,8 +9,8 @@ import { getErrorMessage } from '../utils/errors';
 import {ErpReturnSummary} from './ErpReturnSummary';
 const labels: Record<CorrectionType,string> = { CANCEL:'문서 전체 취소', SALES_RETURN:'판매반품', PURCHASE_RETURN:'매입반품', COUNT:'실사 수량 조정', VALUE:'장부금액 조정' };
 const number = (value: number) => value.toLocaleString('ko-KR', { maximumFractionDigits:4 });
-export function ErpCorrectionPanel({ companyId, type: initialType, fullReturn=false, billed, source, date: initialDate, onClose, onCommitted, onStatement }: {
-  companyId: string; type: CorrectionType; fullReturn?:boolean; billed?:number; source?: ReportRow; date: string; onClose: () => void; onCommitted: (correction:Correction) => Promise<void>;onStatement?:(documentNo:string)=>void;
+export function ErpCorrectionPanel({ companyId, type: initialType, fullReturn=false, billed, onProcessing, source, date: initialDate, onClose, onCommitted, onStatement }: {
+  companyId: string; type: CorrectionType; fullReturn?:boolean; billed?:number; onProcessing?:(pending:boolean)=>void; source?: ReportRow; date: string; onClose: () => void; onCommitted: (correction:Correction) => Promise<void>;onStatement?:(documentNo:string)=>void;
 }) {
   const access=useAuthStore(s=>erpAccessOf(s.userData));
   const [type,setType] = useState(initialType), [date,setDate] = useState(initialDate), [reason,setReason] = useState('');
@@ -33,8 +33,8 @@ export function ErpCorrectionPanel({ companyId, type: initialType, fullReturn=fa
   },[companyId,initialType]);
   function changed() { setDirty(true); setConfirmed(false); }
   async function run(action:()=>Promise<void>) {
-    if(busy)return; setBusy(true);setError('');setNotice('');
-    try{await action();}catch(failure){if(live.current)setError(getErrorMessage(failure));}finally{if(live.current)setBusy(false);}
+    if(busy)return; onProcessing?.(true);setBusy(true);setError('');setNotice('');
+    try{await action();}catch(failure){if(live.current)setError(getErrorMessage(failure));}finally{onProcessing?.(false);if(live.current)setBusy(false);}
   }
   async function refreshCommitted(correction:Correction) {
     try {
