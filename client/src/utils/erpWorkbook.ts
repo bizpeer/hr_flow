@@ -157,7 +157,7 @@ export async function createStockSnapshotWorkbook(
     '품목코드', '품목명', '규격', '단위', '상품유형', '전체현재고',
     ...(hasBorrowings ? ['차용미반환(음수)'] : []),
     ...warehouseNames,
-    ...(canManage ? ['기본매입단가(원)', '재고자산매입금액(원)', ...(hasBorrowings ? ['차용평가액(원)'] : []), '기본판매단가(원)'] : []),
+    ...(canManage ? ['기본매입단가(원)', '순재고금액(원)', ...(hasBorrowings ? ['차용평가액(원)'] : []), '기본판매단가(원)'] : []),
     '상태'
   ];
 

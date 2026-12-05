@@ -43,6 +43,7 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
   async function plan(tx, parent, job) {
     const companyId = parent.id, options = job.options, errors = [...job.errors], warnings = [], previews = [], writes = new Map(), reads = new Map();
     const custody = custodyContext(tx,parent,job);
+    const repayments=require('./erp-inbound-repayment').inboundRepayments(tx,parent,job,custody,writes);
     const get = ref => {
       if (!reads.has(ref.path)) reads.set(ref.path, tx.get(ref));
       return reads.get(ref.path);
@@ -295,6 +296,10 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
         writes.set(movementRef.path, { ref: movementRef, data: { companyId, importId: job.id, ...row, itemId: item.id, warehouseId: warehouse.id,
           sourceKind: job.source.kind || 'XLSX', partnerId: partner?.id || null, partnerName: partner?.name || '', warehouseName: warehouse.name, warehouseCode: warehouse.code,
           ...amount, cost, ...ownership, ...openingExtra, ...(bundle ? { bundle,stockMode:'BUNDLE',effect } : {}), afterQuantity: preview.afterQuantity, afterValue: preview.afterValue, createdAt: job.createdAt, createdBy: job.createdBy } });
+        if(job.type==='MOVEMENTS'&&row.direction==='입고'){
+          const ids=await repayments.apply(row,item,warehouse,balance,movementId,preview);
+          if(ids.length)writes.get(movementRef.path).data.repaymentIds=ids;
+        }
       } catch (error) { if (!['invalid-argument', 'failed-precondition'].includes(error.code)) throw error; errors.push(issue(row.sourceRow, error.message, job.type)); }
     }
     const balances = [...stocks.values()].map(b => ({ itemId: b.itemId, warehouseId: b.warehouseId, beforeQuantity: b.beforeQuantity, beforeValue: b.beforeValue, quantity: b.quantityScaled / 10000, value: b.value }));
@@ -333,7 +338,7 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
     const fingerprint = hash({ schema: 3, ...(purchasePayment?{purchasePayment}:{}), payment:payment?.fingerprint||null, state, rows: previews, masters: [...masterState], source: job.source.sha256, options, errors, itemTotals, balances, custody:custody.snapshot() });
     return { preview: { fingerprint, purchasePayment, payment:payment?{status:'PAID',...payment.summary}:job.payment?.status==='CREDIT'?{status:'CREDIT'}:null, rows: previews, errors, warnings, balances, itemTotals, canCommit: !errors.length && !!previews.length,
       newItems: [...masters.values()].filter(r => r.isNew && r.unit).length, newPartners: [...masters.values()].filter(r => r.isNew && r.country).length },
-      writes, stocks, documents, state, stateRef, custody, posting, payment, last: sorted.at(-1) };
+      writes, stocks, documents, state, stateRef, custody, repayments, posting, payment, last: sorted.at(-1) };
   }
   return async request => {
     const input = request.data;
@@ -382,7 +387,22 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
         if (stateDoc.exists) master.verifyTenant(state, user.companyId);
         const basisDate = state.basisDate || new Date(new Date(`${movement.date}T00:00:00Z`).getTime() - 86400000).toISOString().slice(0,10);
         const order = state.lastDate === movement.date ? state.lastOrder + 1 : 1;
-        const parsed = parseManual(movement, { basisDate, order, documentNo: `MAN-${id.length <= 76 ? id : master.hash(id)}`, companyLabel: '직접 입력' });
+        const lines=movement.lines.map(line=>({...line}));
+        if(movement.direction==='입고'&&movement.allowNewItems){
+          const reserved=new Set(lines.filter(l=>typeof l.code==='string'&&l.code.trim()).map(l=>master.normalize(l.code)));
+          const generated=new Map();
+          for(const line of lines){
+            if(line.code!==undefined&&(typeof line.code!=='string'||line.code.trim()))continue;
+            const identity=JSON.stringify([line.name,line.specification||'',line.unit,line.taxType]);
+            if(!generated.has(identity)){
+              const code=await master.itemCode(user.companyId,hash([id,identity]),async candidate=>
+                reserved.has(master.normalize(candidate))||(await tx.get(parent.collection('erpKeys').doc(master.hash('items:code:'+master.normalize(candidate))))).exists);
+              reserved.add(master.normalize(code));generated.set(identity,code);
+            }
+            line.code=generated.get(identity);
+          }
+        }
+        const parsed = parseManual({...movement,lines}, { basisDate, order, documentNo: `MAN-${id.length <= 76 ? id : master.hash(id)}`, companyLabel: '직접 입력' });
         const options = optionsOf({ defaultWarehouseId: movement.warehouseId, partnerByRow: Object.fromEntries(parsed.rows.filter(() => movement.partnerId).map(row => [row.sourceRow, movement.partnerId])), allowNewItems: movement.allowNewItems, allowNewPartners: movement.allowNewPartners });
         const job = { ...parsed, id, companyId: user.companyId, requestHash, autoPartnerCode: true, initializeEmptyLedger: !state.basisDate && movement.direction === '입고',
           purchasePayment:movement.direction==='입고'?(movement.purchasePayment||{status:'CREDIT'}):null, payment:movement.payment||null, status: 'PENDING', options, createdBy: user.uid, createdAt: now().toISOString(), source: { kind: 'MANUAL', name: `${movement.direction} 직접 등록`, size: 0, sha256: requestHash } };
@@ -442,6 +462,7 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
       const timestamp = now().toISOString();
       // All authorization, duplicate, master and balance reads are complete before any writes.
       fresh.custody.flush(timestamp);
+      fresh.repayments.commit(timestamp,user.uid,(fresh.state.revision||0)+1);
       const paid=fresh.preview.purchasePayment;
       if(paid?.status==='PAID' && paid.amountMinor>0){
         const paymentId='in_'+hash([user.companyId,id]).slice(0,48);

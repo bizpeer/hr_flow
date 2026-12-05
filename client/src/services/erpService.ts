@@ -49,6 +49,7 @@ export const erpService = {
     call<ErpList>(companyId, 'list', { kind, search, searchBy, ...(cursor ? { cursor } : {}) }),
   save: (companyId: string, kind: ErpKind, id: string, expectedRevision: number, values: ErpValues, requestId?:string) =>
     call<{ record: ErpRecord; approvalRequested?: boolean; approvalId?: string }>(companyId, 'save', { kind, id, expectedRevision, values, ...(requestId?{requestId}:{}) }),
+  stockSnapshot: (companyId:string)=>call<{rows:{itemId:string;warehouseId:string;quantity:number;value?:number}[]}>(companyId,'stockSnapshot',{}),
   inventory: (companyId: string, itemId: string) => call<InventoryResult>(companyId, 'inventory', { itemId }),
   purchaseHistory: (companyId: string, itemId: string, cursor?: string) => call<PurchaseHistory>(companyId, 'purchaseHistory', { itemId, ...(cursor ? { cursor } : {}) }),
 };

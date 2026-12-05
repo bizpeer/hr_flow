@@ -2,19 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, Download, Plus, Search, Eye, ArrowDownToLine, ArrowUpFromLine, Layers, Package } from 'lucide-react';
 import { erpService } from '../services/erpService';
 import type { ErpRecord } from '../services/erpService';
-import { erpChoices, erpCustody } from '../services/erpAccountService';
-import { erpLedgerService } from '../services/erpLedgerService';
+import { erpChoices } from '../services/erpAccountService';
 import { createStockSnapshotWorkbook, type StockSnapshotItem } from '../utils/erpWorkbook';
 import { getErrorMessage } from '../utils/errors';
 
 const number = (value?: number | null) => (value == null ? '—' : value.toLocaleString('ko-KR', { maximumFractionDigits: 4 }));
 const today = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
 
-const nextDay = (value: string) => {
-  const date = new Date(`${value}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + 1);
-  return date.toISOString().slice(0, 10);
-};
+type Stock={totalQuantity:number;totalValue:number;byWarehouse:Map<string,number>};
 
 export interface ErpStockGridProps {
   companyId: string;
@@ -39,7 +34,7 @@ export function ErpStockGrid({
 }: ErpStockGridProps) {
   const [items, setItems] = useState<ErpRecord[]>([]);
   const [warehouses, setWarehouses] = useState<ErpRecord[]>([]);
-  const [stockMap, setStockMap] = useState<Map<string, { totalQuantity: number; totalValue: number; borrowedQuantity: number; borrowedValue: number; byWarehouse: Map<string, number>; borrowedByWarehouse: Map<string, number> }>>(new Map());
+  const [stockMap, setStockMap] = useState<Map<string,Stock>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -53,129 +48,29 @@ export function ErpStockGrid({
     setLoading(true);
     setError('');
     try {
-      // 1. 전체 품목 목록(페이지네이션 전체 수집), 창고 목록, 보관·차용 목록 조회
-      const [allItems, allWarehouses, ledgerMeta, custodyData] = await Promise.all([
-        erpChoices(companyId, 'items'),
-        erpChoices(companyId, 'warehouses'),
-        erpLedgerService.meta(companyId).catch(() => null),
-        canManage ? erpCustody.list(companyId).catch(() => null) : Promise.resolve(null),
+      const [allItems,allWarehouses,snapshot]=await Promise.all([
+        erpChoices(companyId,'items'),erpChoices(companyId,'warehouses'),erpService.stockSnapshot(companyId)
       ]);
-
-      if (!live.current) return;
-      const activeWarehouses = allWarehouses.filter(w => w.active);
+      if(!live.current)return;
+      const balances=new Map<string,Stock>();
+      const used=new Set<string>();
+      for(const row of snapshot.rows){
+        const entry=balances.get(row.itemId)??{totalQuantity:0,totalValue:0,byWarehouse:new Map<string,number>()};
+        entry.totalQuantity=Math.round((entry.totalQuantity+row.quantity)*10000)/10000;
+        entry.totalValue+=row.value??0;
+        entry.byWarehouse.set(row.warehouseId,row.quantity);
+        if(row.quantity||row.value)used.add(row.warehouseId);
+        balances.set(row.itemId,entry);
+      }
       setItems(allItems);
-      setWarehouses(activeWarehouses);
-
-      // 2. 전체 수불부 요약(Summary) 원장 조회하여 품목/창고별 기말재고 가져오기
-      const makeEntry = () => ({ totalQuantity: 0, totalValue: 0, borrowedQuantity: 0, borrowedValue: 0, byWarehouse: new Map<string, number>(), borrowedByWarehouse: new Map<string, number>() });
-      const newStockMap = new Map<string, ReturnType<typeof makeEntry>>();
-      for (const item of allItems) {
-        newStockMap.set(item.id, makeEntry());
-      }
-
-      if (custodyData?.borrowings?.length) {
-        for (const loan of custodyData.borrowings) {
-          if (!loan.outstandingQuantityScaled || loan.outstandingQuantityScaled <= 0) continue;
-          const entry = newStockMap.get(loan.itemId) || makeEntry();
-          const bQty = loan.outstandingQuantityScaled / 10000;
-          entry.borrowedQuantity += bQty;
-          entry.borrowedValue += loan.outstandingValue || 0;
-          if (loan.warehouseId) {
-            entry.borrowedByWarehouse.set(loan.warehouseId, (entry.borrowedByWarehouse.get(loan.warehouseId) || 0) + bQty);
-          }
-          newStockMap.set(loan.itemId, entry);
-        }
-      }
-
-      let ledgerLoaded = false;
-      if (ledgerMeta?.basisDate) {
-        try {
-          const from = nextDay(ledgerMeta.basisDate);
-          const to = today() < from ? from : today();
-          const currentReport = await erpLedgerService.report(
-            companyId,
-            {
-              from,
-              to,
-              search: '',
-              itemId: '',
-              warehouseId: ''
-            },
-            'summary'
-          );
-
-          const processRows = (rows: typeof currentReport.rows) => {
-            for (const row of rows) {
-              const it = allItems.find(i => i.id === row.itemId);
-              const entry = newStockMap.get(row.itemId) || makeEntry();
-              const closingQty = row.closingQuantity || 0;
-              const closingVal = row.closingValue != null ? row.closingValue : (closingQty * (it?.purchasePrice || 0));
-              entry.byWarehouse.set(row.warehouseId, closingQty);
-              entry.totalQuantity += closingQty;
-              entry.totalValue += closingVal;
-              newStockMap.set(row.itemId, entry);
-            }
-          };
-
-          if (currentReport?.rows?.length) {
-            processRows(currentReport.rows);
-            ledgerLoaded = true;
-          }
-
-          let cursor = currentReport.nextCursor;
-          while (cursor) {
-            const nextReport = await erpLedgerService.report(
-              companyId,
-              { from, to, search: '', itemId: '', warehouseId: '' },
-              'summary',
-              cursor
-            );
-            if (nextReport?.rows?.length) {
-              processRows(nextReport.rows);
-            }
-            cursor = nextReport.nextCursor;
-          }
-        } catch (reportErr) {
-          console.error('Ledger report query in stock grid:', reportErr);
-        }
-      }
-
-      // Fallback: 원장 요약에서 재고를 가져오지 못한 경우 (basisDate 미등록 또는 개별 품목 직접 조회 필요 시)
-      const hasAnyStock = Array.from(newStockMap.values()).some(e => e.totalQuantity > 0);
-      if ((!ledgerLoaded || !hasAnyStock) && allItems.length > 0) {
-        const CHUNK_SIZE = 10;
-        for (let i = 0; i < allItems.length; i += CHUNK_SIZE) {
-          const chunk = allItems.slice(i, i + CHUNK_SIZE);
-          const results = await Promise.allSettled(chunk.map(it => erpService.inventory(companyId, it.id)));
-          if (!live.current) return;
-          for (const res of results) {
-            if (res.status === 'fulfilled' && res.value) {
-              const inv = res.value;
-              const entry = newStockMap.get(inv.item.id) || makeEntry();
-              const qty = inv.quantity || 0;
-              const val = inv.value != null ? inv.value : (qty * (inv.item.purchasePrice || 0));
-              entry.totalQuantity = qty;
-              entry.totalValue = val;
-              if (inv.warehouses) {
-                for (const wh of inv.warehouses) {
-                  entry.byWarehouse.set(wh.warehouseId, wh.quantity || 0);
-                }
-              }
-              newStockMap.set(inv.item.id, entry);
-            }
-          }
-        }
-      }
-
-      if (live.current) {
-        setStockMap(newStockMap);
-      }
+      setWarehouses(allWarehouses.filter(w=>w.active||used.has(w.id)));
+      setStockMap(balances);
     } catch (failure) {
       if (live.current) setError(getErrorMessage(failure, '재고 목록을 불러오지 못했습니다.'));
     } finally {
       if (live.current) setLoading(false);
     }
-  }, [companyId, canManage]);
+  }, [companyId]);
 
   useEffect(() => {
     live.current = true;
@@ -198,7 +93,7 @@ export function ErpStockGrid({
           whObj[w.name] = stockEntry?.byWarehouse.get(w.id) ?? 0;
         }
         const totalQty = stockEntry?.totalQuantity ?? 0;
-        const totalVal = stockEntry?.totalValue != null ? stockEntry.totalValue : (totalQty * (item.purchasePrice || 0));
+        const totalVal = stockEntry?.totalValue ?? 0;
         return {
           code: item.code,
           name: item.name,
@@ -206,8 +101,6 @@ export function ErpStockGrid({
           unit: item.unit || 'EA',
           itemType: item.itemType,
           quantity: totalQty,
-          borrowedQuantity: stockEntry?.borrowedQuantity ?? 0,
-          borrowedValue: stockEntry?.borrowedValue ?? 0,
           warehouses: whObj,
           purchasePrice: item.purchasePrice,
           totalValue: totalVal,
@@ -235,7 +128,7 @@ export function ErpStockGrid({
   const filteredItems = items.filter(item => {
     const stock = stockMap.get(item.id);
     const qty = stock?.totalQuantity ?? 0;
-    const bQty = stock?.borrowedQuantity ?? 0;
+
 
     // 검색어 필터
     if (search.trim()) {
@@ -248,8 +141,8 @@ export function ErpStockGrid({
 
     // 탭 필터
     if (filterType === 'IN_STOCK' && qty <= 0) return false;
-    if (filterType === 'BORROWED' && bQty <= 0) return false;
-    if (filterType === 'OUT_OF_STOCK' && (qty > 0 || bQty > 0)) return false;
+    if (filterType === 'BORROWED' && qty >= 0) return false;
+    if (filterType === 'OUT_OF_STOCK' && qty !== 0) return false;
     if (filterType === 'NORMAL' && item.itemType === 'BUNDLE') return false;
     if (filterType === 'BUNDLE' && item.itemType !== 'BUNDLE') return false;
 
@@ -259,20 +152,11 @@ export function ErpStockGrid({
   // 요약 카운트 및 전체 재고자산 총 매입가 계산
   const totalItemCount = items.length;
   const inStockCount = items.filter(item => (stockMap.get(item.id)?.totalQuantity ?? 0) > 0).length;
-  const borrowedItemCount = items.filter(item => (stockMap.get(item.id)?.borrowedQuantity ?? 0) > 0).length;
-  const outOfStockCount = items.filter(item => (stockMap.get(item.id)?.totalQuantity ?? 0) <= 0 && (stockMap.get(item.id)?.borrowedQuantity ?? 0) <= 0).length;
-  const totalBorrowedQty = items.reduce((sum, item) => sum + (stockMap.get(item.id)?.borrowedQuantity ?? 0), 0);
-  const totalBorrowedVal = items.reduce((sum, item) => sum + (stockMap.get(item.id)?.borrowedValue ?? 0), 0);
-
-  const totalInventoryPurchaseValue = items.reduce((sum, item) => {
-    const stock = stockMap.get(item.id);
-    const qty = stock?.totalQuantity ?? 0;
-    if (qty <= 0) return sum;
-    const val = (stock?.totalValue && stock.totalValue > 0)
-      ? stock.totalValue
-      : (qty * (item.purchasePrice || 0));
-    return sum + val;
-  }, 0);
+  const negative=items.map(item=>stockMap.get(item.id)?.totalQuantity??0).filter(q=>q<0);
+  const borrowedItemCount=negative.length;
+  const outOfStockCount=totalItemCount-inStockCount-borrowedItemCount;
+  const totalBorrowedQty=-negative.reduce((a,b)=>a+b,0);
+  const totalInventoryPurchaseValue=items.reduce((sum,item)=>sum+(stockMap.get(item.id)?.totalValue??0),0);
 
   return (
     <section className="wf-panel erp-stock-grid-panel" aria-label="종합 재고현황판">
@@ -283,7 +167,7 @@ export function ErpStockGrid({
             <Layers size={20} style={{ color: 'var(--color-primary, #2563eb)' }} /> 전체 품목 재고 현황
           </h2>
           <p className="wf-muted" style={{ margin: 0 }}>
-            모든 품목의 실시간 현재고와 창고별 보유 현황, 재고자산 매입가를 한눈에 확인하고 즉시 입·출고를 연결합니다.
+            현재고는 회사 보유 수량에서 미반환 차용 수량을 뺀 값입니다. 음수는 더 반환해야 할 수량입니다.
           </p>
         </div>
         <div style={{ display: 'flex', gap: '8px' }}>
@@ -317,7 +201,7 @@ export function ErpStockGrid({
         </div>
         {borrowedItemCount > 0 && (
           <div style={{ background: '#fef2f2', padding: '8px 16px', borderRadius: '8px', border: '1px solid #fecaca' }}>
-            <small style={{ color: '#991b1b', fontWeight: 500 }}>차용 미반환 (음수재고)</small>
+            <small style={{ color: '#991b1b', fontWeight: 500 }}>음수 재고</small>
             <div style={{ fontSize: '18px', fontWeight: 600, color: '#b91c1c' }}>
               {borrowedItemCount} <span style={{ fontSize: '12px', fontWeight: 400 }}>품목 · -{number(totalBorrowedQty)}</span>
             </div>
@@ -325,15 +209,10 @@ export function ErpStockGrid({
         )}
         {canManage && (
           <div style={{ background: 'var(--color-bg-secondary, #f8fafc)', padding: '8px 16px', borderRadius: '8px', border: '1px solid var(--color-border, #e2e8f0)' }}>
-            <small className="wf-muted">실물 재고자산 가액 (매입가 총액)</small>
+            <small className="wf-muted">순재고 금액 (차용 평가액 차감)</small>
             <div style={{ fontSize: '18px', fontWeight: 600, color: 'var(--wf-primary, #7c3aed)' }}>
               {number(totalInventoryPurchaseValue)} <span style={{ fontSize: '12px', fontWeight: 400 }}>원</span>
             </div>
-            {totalBorrowedVal > 0 && (
-              <small style={{ color: '#991b1b', display: 'block', marginTop: '2px' }}>
-                차용 평가액 -{number(totalBorrowedVal)}원 · 장부순액 {number(totalInventoryPurchaseValue - totalBorrowedVal)}원
-              </small>
-            )}
           </div>
         )}
       </div>
@@ -361,7 +240,7 @@ export function ErpStockGrid({
               className={`wf-btn ${filterType === 'BORROWED' ? 'wf-btn-primary' : ''}`}
               onClick={() => setFilterType('BORROWED')}
             >
-              차용/음수 ({borrowedItemCount})
+              음수 재고 ({borrowedItemCount})
             </button>
           )}
           <button
@@ -415,7 +294,7 @@ export function ErpStockGrid({
               <th className="erp-number" style={{ width: '110px' }}>전체 현재고</th>
               <th>창고별 재고 현황</th>
               {canManage && <th className="erp-number" style={{ width: '110px' }}>기본 매입단가</th>}
-              {canManage && <th className="erp-number" style={{ width: '130px' }}>재고 매입금액</th>}
+              {canManage && <th className="erp-number" style={{ width: '130px' }}>순재고 금액</th>}
               <th className="erp-number" style={{ width: '110px' }}>기본 판매단가</th>
               <th style={{ width: '80px', textAlign: 'center' }}>상태</th>
               <th style={{ width: '160px', textAlign: 'center' }}>빠른 작업</th>
@@ -425,13 +304,10 @@ export function ErpStockGrid({
             {filteredItems.map(item => {
               const stock = stockMap.get(item.id);
               const qty = stock?.totalQuantity ?? 0;
-              const bQty = stock?.borrowedQuantity ?? 0;
-              const bVal = stock?.borrowedValue ?? 0;
-              const isBundle = item.itemType === 'BUNDLE';
-              const itemTotalVal = (stock?.totalValue && stock.totalValue > 0)
-                ? stock.totalValue
-                : (qty * (item.purchasePrice || 0));
 
+
+              const isBundle = item.itemType === 'BUNDLE';
+              const itemTotalVal=stock?.totalValue??0;
               return (
                 <tr key={item.id} className={!item.active ? 'erp-row-disabled' : ''}>
                   <td className="erp-code">
@@ -466,33 +342,26 @@ export function ErpStockGrid({
                       {isBundle ? '합성세트' : '일반'}
                     </span>
                   </td>
-                  <td className="erp-number" style={{ fontWeight: 600, color: bQty > 0 && qty === 0 ? '#b91c1c' : qty > 0 ? 'var(--wf-strong, #0f172a)' : 'var(--wf-muted, #94a3b8)' }}>
+                  <td className="erp-number" style={{ fontWeight: 600, color: qty < 0 ? '#b91c1c' : qty > 0 ? 'var(--wf-strong, #0f172a)' : 'var(--wf-muted, #94a3b8)' }}>
                     {number(qty)}
-                    {bQty > 0 && (
-                      <small style={{ display: 'block', color: '#b91c1c', fontWeight: 600 }}>
-                        차용 -{number(bQty)}
-                      </small>
-                    )}
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                       {warehouses.map(w => {
                         const wQty = stock?.byWarehouse.get(w.id) ?? 0;
-                        const wBorrowed = stock?.borrowedByWarehouse.get(w.id) ?? 0;
-                        if (wQty === 0 && wBorrowed === 0 && warehouses.length > 3) return null;
+                        if (wQty === 0 && warehouses.length > 3) return null;
                         return (
                           <span
                             key={w.id}
                             style={{
-                              background: wBorrowed > 0 ? '#fef2f2' : wQty > 0 ? 'var(--wf-subtle, #f1f5f9)' : 'transparent',
+                              background: wQty < 0 ? '#fef2f2' : wQty > 0 ? 'var(--wf-subtle, #f1f5f9)' : 'transparent',
                               padding: '2px 6px',
                               borderRadius: '4px',
                               fontSize: '12px',
-                              color: wBorrowed > 0 ? '#991b1b' : wQty > 0 ? 'var(--wf-text, #1e293b)' : 'var(--wf-muted, #94a3b8)'
+                              color: wQty < 0 ? '#991b1b' : wQty > 0 ? 'var(--wf-text, #1e293b)' : 'var(--wf-muted, #94a3b8)'
                             }}
                           >
                             {w.name}: <strong>{number(wQty)}</strong>
-                            {wBorrowed > 0 && <strong style={{ color: '#b91c1c', marginLeft: '4px' }}>(차용 -{number(wBorrowed)})</strong>}
                           </span>
                         );
                       })}
@@ -505,13 +374,8 @@ export function ErpStockGrid({
                     </td>
                   )}
                   {canManage && (
-                    <td className="erp-number" style={{ fontWeight: 600, color: bQty > 0 && qty === 0 ? '#b91c1c' : qty > 0 ? 'var(--wf-primary, #7c3aed)' : 'var(--wf-muted, #94a3b8)' }}>
-                      {isBundle ? '—' : (qty > 0 ? `${number(itemTotalVal)}원` : '0원')}
-                      {!isBundle && bQty > 0 && (
-                        <small style={{ display: 'block', color: '#b91c1c', fontWeight: 500 }}>
-                          차용 -{number(bVal)}원
-                        </small>
-                      )}
+                    <td className="erp-number" style={{ fontWeight: 600, color: qty < 0 ? '#b91c1c' : qty > 0 ? 'var(--wf-primary, #7c3aed)' : 'var(--wf-muted, #94a3b8)' }}>
+                      {isBundle ? '—' : number(itemTotalVal)+'원'}
                     </td>
                   )}
                   <td className="erp-number">{number(item.salePrice || 0)}원</td>
@@ -576,8 +440,7 @@ export function ErpStockGrid({
                   <td className="erp-number" style={{ color: 'var(--wf-primary, #7c3aed)' }}>
                     {number(filteredItems.reduce((s, it) => {
                       const st = stockMap.get(it.id);
-                      const q = st?.totalQuantity ?? 0;
-                      const v = (st?.totalValue && st.totalValue > 0) ? st.totalValue : (q * (it.purchasePrice || 0));
+                      const v = st?.totalValue ?? 0;
                       return s + v;
                     }, 0))}원
                   </td>

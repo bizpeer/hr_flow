@@ -130,11 +130,22 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
         if (!sources.some(row => row.id === original.id)) fail('failed-precondition', '문서 원장을 확인해 주세요.');
         for (const row of sources) master.verifyTenant(row, companyId);
         sources.sort(M.compare).reverse();
+        // Only skip linked repayment movements whose exact reversals are recorded.
+        const reversed=new Set();
+        for(const source of sources)for(const id of source.repaymentIds||[]){
+          const repayment=(await read(parent.collection('erpCustodyJobs').doc(master.identifier(id)))).data();
+          if(!repayment?.cancelledBy||repayment.row?.inboundId!==source.id)
+            fail('failed-precondition','연결된 자동 차용 반환을 보관·차용에서 먼저 취소해 주세요.');
+          const reversal=(await read(parent.collection('erpCustodyJobs').doc(master.identifier(repayment.cancelledBy)))).data();
+          if(reversal?.status!=='COMMITTED'||reversal.input.type!=='CANCEL'||reversal.input.sourceId!==id)
+            fail('failed-precondition','차용 반환 취소 이력을 확인해 주세요.');
+          reversed.add(M.hash(['custody',id]));reversed.add(M.hash(['custody',repayment.cancelledBy]));
+        }
         const ids = new Set(sources.map(row => row.id)), pairs = [...new Map(sources.map(row=>[`${row.itemId}:${row.warehouseId}`,row])).values()];
         for (let i=0;i<pairs.length;i+=20) {
           const results = await Promise.all(pairs.slice(i,i+20).map(source=>tx.get(parent.collection('erpMovements').where('itemId','==',source.itemId).where('warehouseId','==',source.warehouseId)
-            .orderBy('date','desc').orderBy('order','desc').orderBy('rowNo','desc').limit(1))));
-          if (results.some(latest=>!latest.size||!ids.has(latest.docs[0].id))) fail('failed-precondition', '같은 품목·창고에 후속 거래가 있어 문서 전체 취소가 불가능합니다. 반품 또는 재고 조정을 사용해 주세요.');
+            .orderBy('date','desc').orderBy('order','desc').orderBy('rowNo','desc').limit(reversed.size+1))));
+          if (results.some(latest=>!ids.has(latest.docs.find(doc=>!reversed.has(doc.id))?.id))) fail('failed-precondition', '같은 품목·창고에 후속 거래가 있어 문서 전체 취소가 불가능합니다. 반품 또는 재고 조정을 사용해 주세요.');
         }
       } else {
         if (original.bundleParentId) fail('failed-precondition', '구성품이 아닌 조합상품 원출고 행에서 반품해 주세요.');

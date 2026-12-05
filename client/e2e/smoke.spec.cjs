@@ -418,7 +418,7 @@ test('ERP company masters and name search show independent inventory on desktop 
   async function createItem(actor, name, price) {
     await openErpItemDetails(actor.page);
     await actor.page.getByRole('button', { name: '품목 등록', exact: true }).click();
-    await actor.page.getByLabel('품목코드 *', { exact: true }).fill('ERP-001');
+    await actor.page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/, { exact: true }).fill('ERP-001');
     await actor.page.getByLabel('품목명 *', { exact: true }).fill(name);
     await actor.page.getByLabel('단위 *', { exact: true }).fill('EA');
     await actor.page.getByLabel('매입단가 (원) *', { exact: true }).fill(String(price));
@@ -607,7 +607,7 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await expect(actor.page.getByRole('button', { name: '입고등록', exact: true })).toBeVisible();
   await actor.page.getByRole('button', { name: '0001 입고등록', exact: true }).click();await openErpMovementDetails(actor.page);
   await expect(actor.page.getByRole('heading', { name: '입고등록', exact: true })).toBeVisible();
-  await expect(actor.page.getByLabel('품목코드 *', { exact: true })).toHaveValue('0001');
+  await expect(actor.page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/, { exact: true })).toHaveValue('0001');
   await expect(actor.page.getByLabel('품목명 *', { exact: true })).toHaveValue('합성 품목');
   await expect(actor.page.getByRole('combobox', { name: '입고 창고 *', exact: true }).locator('option')).toHaveCount(2, { timeout: 65000 });
   await actor.page.getByRole('combobox', { name: '입고 창고 *', exact: true }).selectOption('warehouse');
@@ -941,16 +941,16 @@ test('ERP outgoing item search matches partial models and ignores stale queries 
   const actor=await actorFor(browser,testInfo);await login(actor,fixtures.accounts.adminA);const page=actor.page;page.setDefaultTimeout(30000);
   await page.goto('/#/erp?menu=stock&view=items');await openErp(page, '출고등록');const picker=page.getByRole('combobox',{name:'등록 품목 선택 *',exact:true});
   await expect(picker).toBeEnabled({timeout:65000});await picker.fill('322');await expect(page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option')).toHaveCount(2,{timeout:65000});await expect(page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option',{name:/SG-OFF/})).toHaveCount(0);
-  await picker.press('ArrowDown');await picker.press('Enter');await expect(page.getByLabel('품목코드 *',{exact:true})).toHaveValue('SG-9000');await expect(page.getByLabel('규격',{exact:true})).toHaveValue('OMR322BK');
+  await picker.press('ArrowDown');await picker.press('Enter');await expect(page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/,{exact:true})).toHaveValue('SG-9000');await expect(page.getByLabel('규격',{exact:true})).toHaveValue('OMR322BK');
   await picker.fill('장치');await expect(page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option')).toHaveCount(2,{timeout:65000});await page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option',{name:/SG-9001/}).click();await expect(page.getByLabel('품목명 *',{exact:true})).toHaveValue('OMR322WT 화이트 장치');
   let releaseOld,markHeld,markDelivered,held=false;const oldGate=new Promise(resolve=>{releaseOld=resolve;}),heldGate=new Promise(resolve=>{markHeld=resolve;}),delivered=new Promise(resolve=>{markDelivered=resolve;});
   await page.route('**/manageErp',async route=>{const data=route.request().postDataJSON()?.data;if(data?.action==='itemSearch'&&data.search==='322'&&!held){held=true;const response=await route.fetch();markHeld();await oldGate;await route.fulfill({response});markDelivered();}else await route.fallback();});
   await picker.fill('322');await heldGate;await picker.fill('프리미엄');await expect(page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option')).toHaveCount(1,{timeout:65000});await expect(page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option',{name:/SG-9000/})).toBeVisible();releaseOld();await delivered;await expect(page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option')).toHaveCount(1);
-  await picker.press('Escape');await expect(picker).toHaveAttribute('aria-expanded','false');await expect(page.getByLabel('품목코드 *',{exact:true})).toHaveValue('');
-  await picker.fill('9001');await expect(page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option')).toHaveCount(1,{timeout:65000});await picker.press('ArrowDown');await picker.press('Enter');await expect(page.getByLabel('품목코드 *',{exact:true})).toHaveValue('SG-9001');
+  await picker.press('Escape');await expect(picker).toHaveAttribute('aria-expanded','false');await expect(page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/,{exact:true})).toHaveValue('');
+  await picker.fill('9001');await expect(page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option')).toHaveCount(1,{timeout:65000});await picker.press('ArrowDown');await picker.press('Enter');await expect(page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/,{exact:true})).toHaveValue('SG-9001');
   await page.getByRole('button',{name:'품목 행 추가',exact:true}).click();const second=page.getByRole('combobox',{name:'등록 품목 선택 *',exact:true}).nth(1);await second.fill('omr322');await expect(page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option')).toHaveCount(2,{timeout:65000});await second.scrollIntoViewIfNeeded();await page.screenshot({path:testInfo.outputPath('erp-searchable-items.png'),fullPage:true});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
-  await page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option',{name:/SG-9000/}).click();await expect(page.getByLabel('품목코드 *',{exact:true}).nth(0)).toHaveValue('SG-9001');await expect(page.getByLabel('품목코드 *',{exact:true}).nth(1)).toHaveValue('SG-9000');
-  await second.fill('없는모델XYZ');await expect(page.getByText('일치하는 사용 중 품목이 없습니다.',{exact:true})).toBeVisible({timeout:65000});await expect(page.getByLabel('품목코드 *',{exact:true}).nth(1)).toHaveValue('');
+  await page.getByRole('listbox',{name:'품목 검색 결과',exact:true}).getByRole('option',{name:/SG-9000/}).click();await expect(page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/,{exact:true}).nth(0)).toHaveValue('SG-9001');await expect(page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/,{exact:true}).nth(1)).toHaveValue('SG-9000');
+  await second.fill('없는모델XYZ');await expect(page.getByText('일치하는 사용 중 품목이 없습니다.',{exact:true})).toBeVisible({timeout:65000});await expect(page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/,{exact:true}).nth(1)).toHaveValue('');
 });
 
 test('ERP inbound item search keeps new registration first and selects partial models before posting',async({browser},testInfo)=>{
@@ -965,14 +965,14 @@ test('ERP inbound item search keeps new registration first and selects partial m
   const quickPicker=page.getByRole('combobox',{name:'등록 품목 선택 *',exact:true});
   await quickPicker.fill('신규입고');
   await page.getByRole('option',{name:'신규 품목 등록',exact:true}).click();
-  await expect(page.getByLabel('품목코드 *',{exact:true})).toBeEditable();
+  await expect(page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/,{exact:true})).toBeEditable();
   const picker=page.getByRole('combobox',{name:'등록 품목 선택 *',exact:true}),list=page.getByRole('listbox',{name:'품목 검색 결과',exact:true});
   await picker.fill('322');await expect(list.getByRole('option')).toHaveCount(3);await expect(list.getByRole('option').first()).toHaveAccessibleName('신규 품목 등록');await expect(list.getByRole('option',{name:/SEARCH-SET|SG-OFF/})).toHaveCount(0);
-  await picker.press('ArrowDown');await picker.press('ArrowDown');await picker.press('Enter');await expect(page.getByLabel('품목코드 *',{exact:true})).toHaveValue('SG-9000');await expect(page.getByLabel('규격',{exact:true})).toHaveValue('OMR322BK');
+  await picker.press('ArrowDown');await picker.press('ArrowDown');await picker.press('Enter');await expect(page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/,{exact:true})).toHaveValue('SG-9000');await expect(page.getByLabel('규격',{exact:true})).toHaveValue('OMR322BK');
   await picker.fill('9001');await expect(list.getByRole('option')).toHaveCount(2);await list.getByRole('option',{name:/SG-9001/}).click();await expect(page.getByLabel('품목명 *',{exact:true})).toHaveValue('OMR322WT 화이트 장치');
   await picker.fill('장치');await expect(list.getByRole('option')).toHaveCount(3);await expect(list.getByRole('option').first()).toHaveAccessibleName('신규 품목 등록');await picker.scrollIntoViewIfNeeded();await page.screenshot({path:testInfo.outputPath('erp-inbound-search.png'),fullPage:true});
-  await picker.fill('새로운미등록품번');await expect(list).toHaveAttribute('aria-busy','false');await expect(list.getByRole('option')).toHaveCount(1);await picker.press('ArrowDown');await picker.press('Enter');await expect(picker).toHaveValue('신규 품목 등록');await expect(page.getByLabel('품목코드 *',{exact:true})).toBeEditable();
-  await page.getByLabel('품목코드 *',{exact:true}).fill('NEW-SEARCH-001');await page.getByLabel('품목명 *',{exact:true}).fill('검색에서 등록한 합성 품목');await page.getByLabel('입고수량 *',{exact:true}).fill('2');await page.getByLabel('신규 입고단가 (KRW) *',{exact:true}).fill('100');
+  await picker.fill('새로운미등록품번');await expect(list).toHaveAttribute('aria-busy','false');await expect(list.getByRole('option')).toHaveCount(1);await picker.press('ArrowDown');await picker.press('Enter');await expect(picker).toHaveValue('신규 품목 등록');await expect(page.getByLabel(/^품목코드 (?:\*|\(자동 배정\))$/,{exact:true})).toBeEditable();
+  await page.getByLabel('품목명 *',{exact:true}).fill('검색에서 등록한 합성 품목');await page.getByLabel('입고수량 *',{exact:true}).fill('2');await page.getByLabel('신규 입고단가 (KRW) *',{exact:true}).fill('100');
   await page.getByRole('combobox',{name:'입고 창고 *',exact:true}).selectOption('warehouse');await page.getByRole('combobox',{name:'거래처 *',exact:true}).selectOption('supplier');await page.getByRole('checkbox',{name:'신규 품목을 이 회사에 등록하는 데 동의합니다.',exact:true}).check();
   await page.getByRole('button',{name:'검증·미리보기',exact:true}).click();const preview=page.getByRole('region',{name:'입출고 미리보기',exact:true});await expect(preview.getByRole('heading',{name:'입고 미리보기',exact:true})).toBeFocused();expect(await readErpInventory(fixtures.companyA)).toEqual(before);
   await preview.getByRole('checkbox',{name:'수량·단가·거래처와 재고 변동을 확인했습니다.',exact:true}).check();await preview.getByRole('button',{name:'입고 확정',exact:true}).click();await expect(preview.getByRole('heading',{name:'입고 확정 완료',exact:true})).toBeFocused();const after=await readErpInventory(fixtures.companyA);expect(after.balances).toEqual([{quantity:2,value:200}]);expect(after.itemCount).toBe(before.itemCount+1);expect(await readErpInventory(fixtures.companyB)).toEqual(otherBefore);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
@@ -1184,7 +1184,7 @@ test('ERP bundles, receivables and borrowed customer goods connect through deskt
   await page.goto('/#/erp?menu=stock&view=items'); await openErpItemDetails(page); await page.getByRole('button', {name: '품목 등록', exact: true}).click();
   const editor = page.getByRole('region', {name: '품목 등록', exact: true});
   await editor.getByRole('combobox', {name: '상품 유형', exact: true}).selectOption('BUNDLE');
-  for (const [label, value] of [['품목코드 *', 'SET'], ['품목명 *', '검증 조합'], ['단위 *', 'SET'], ['판매단가 (원) *', '500']]) await editor.getByLabel(label, {exact: true}).fill(value);
+  for (const [label, value] of [['품목코드 (자동 배정)', 'SET'], ['품목명 *', '검증 조합'], ['단위 *', 'SET'], ['판매단가 (원) *', '500']]) await editor.getByLabel(label, {exact: true}).fill(value);
   await editor.getByRole('combobox', {name: '1번 구성품', exact: true}).selectOption(part.id); await editor.getByLabel('1번 구성수량 *', {exact: true}).fill('2');
   await editor.getByRole('combobox',{name:'2번 구성품',exact:true}).selectOption(second.id);await editor.getByRole('combobox',{name:'원가 확인 창고',exact:true}).selectOption('warehouse');await expect(editor.getByRole('region',{name:'구성품 재고·예상 원가'})).toContainText('250원',{timeout:65000});await expect(editor.getByLabel('매입단가 (원) *',{exact:true})).toHaveCount(0);await editor.getByRole('region',{name:'구성품 재고·예상 원가'}).scrollIntoViewIfNeeded();await page.screenshot({path:testInfo.outputPath('erp-bundle-registration.png'),fullPage:true});
   await editor.getByRole('button', {name: '저장', exact: true}).click(); await expect(page.getByRole('button', {name: 'SET 출고등록', exact: true})).toBeVisible({timeout: 65000});

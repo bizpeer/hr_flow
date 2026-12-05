@@ -98,11 +98,11 @@ function MasterEditor({ companyId, kind, record, onClose, onSaved }: {
       <fieldset disabled={busy} className="erp-form-fields">
         {kind === 'items' && <label className="wf-field erp-form-wide"><span>상품 유형</span><select aria-label="상품 유형" className="wf-input" value={itemType} disabled={!!record} onChange={e => setItemType(e.target.value as 'STOCK' | 'BUNDLE')}><option value="STOCK">일반상품</option><option value="BUNDLE">합성상품 (Combo·세트)</option></select></label>}
         {fields[kind].filter(field => !(kind === 'items' && itemType === 'BUNDLE' && field.key === 'purchasePrice')).map((field, index) => <label className="wf-field" key={field.key}>
-          <span>{field.label}{kind === 'partners' && !record && field.key === 'code' ? ' (자동 배정)' : field.required ? ' *' : ''}</span>
+          <span>{field.label}{kind !== 'warehouses' && !record && field.key === 'code' ? ' (자동 배정)' : field.required ? ' *' : ''}</span>
           {field.options ? <select className="wf-input" value={values[field.key]} onChange={e => setValues(current => ({ ...current, [field.key]: e.target.value }))}>
             {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select> : <input ref={index === 0 ? first : undefined} className="wf-input" value={values[field.key]} required={field.required && !(kind === 'partners' && !record && field.key === 'code')}
-            placeholder={kind === 'partners' && !record && field.key === 'code' ? '비워 두면 저장 시 자동 배정' : undefined}
+          </select> : <input ref={index === 0 ? first : undefined} className="wf-input" value={values[field.key]} required={field.required && !(kind !== 'warehouses' && !record && field.key === 'code')}
+            placeholder={kind !== 'warehouses' && !record && field.key === 'code' ? '비워 두면 저장 시 자동 배정' : undefined}
             type={field.numeric ? 'number' : field.key === 'email' ? 'email' : 'text'} min={field.numeric ? 0 : undefined}
             max={field.numeric ? 1e9 : undefined} step={field.numeric ? '0.0001' : undefined} maxLength={field.max}
             onChange={e => setValues(current => ({ ...current, [field.key]: e.target.value }))} />}

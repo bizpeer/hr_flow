@@ -24,6 +24,7 @@ export interface ErpImportRow {
   sourceRow: number; itemId?: string; code: string; name: string; direction: string; date: string; documentNo: string;
   quantity: number; unit: string; currency: string; price: number | null; warehouseName: string; partnerName: string; partnerCode?: string;
   newItem?: boolean; newPartner?: boolean; value?: number; supply?: number; tax?: number; total?: number; cost?: number;
+  repaidQuantity?:number; remainingBorrowed?:number; netQuantity?:number;
   beforeQuantity?: number; beforeValue?: number; afterQuantity?: number; afterValue?: number;
   partnerCandidates: { id: string; code: string; name: string }[];
   postingMode?: 'OPENING' | 'ADJUSTMENT'; stockMode?: string; bundle?: {itemId: string; code: string; name: string; quantityScaled: number; cost: number}[];

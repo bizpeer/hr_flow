@@ -824,7 +824,7 @@ export function ErpImportPanel({ companyId, onInventory }: { companyId: string; 
                         <small className="erp-cell-note">원화 {number(row.value)}원</small>
                       </td>
                       <td className="erp-number">{row.direction === '출고' ? number(row.cost) : '—'}</td>
-                      <td className="erp-number">{number(row.beforeQuantity)} → {number(row.afterQuantity)}</td>
+                      <td className="erp-number">{number(row.beforeQuantity)} → {number(row.afterQuantity)}{!!row.repaidQuantity&&<small className="erp-cell-note">자동 반환 {number(row.repaidQuantity)} · 순재고 {number(row.netQuantity)}</small>}</td>
                       <td className="erp-number">{number(row.beforeValue)} → {number(row.afterValue)}</td>
                       {job.status === 'PENDING' && (
                         <td>

@@ -13,10 +13,10 @@ function custodyContext(tx, parent, job) {
     if (data) master.verifyTenant(data,parent.id);
     before.set(ref.path,data || null); staged.set(ref.path,{ref,data:data ? {...data}:null}); return staged.get(ref.path).data;
   }
-  function put(collection,id,data) {
+  function put(collection,id,data,date) {
     const ref = parent.collection(collection).doc(id);
     if (!before.has(ref.path)) fail('internal','보관 원장을 먼저 조회해야 합니다.');
-    staged.set(ref.path,{ref,data:{...data,companyId:parent.id,lastDate:job.input?.date || job.rows?.at(-1)?.date || data.date,revision:(before.get(ref.path)?.revision || 0)+1,updatedAt:job.createdAt}});
+    staged.set(ref.path,{ref,data:{...data,companyId:parent.id,lastDate:date || job.input?.date || job.rows?.at(-1)?.date || data.date,revision:(before.get(ref.path)?.revision || 0)+1,updatedAt:job.createdAt}});
   }
   function validate(lot) {
     for (const key of ['availableQuantityScaled','borrowedQuantityScaled','deliveredQuantityScaled']) if (!Number.isSafeInteger(lot[key]) || lot[key]<0) fail('failed-precondition','보관 수량을 확인해 주세요.');

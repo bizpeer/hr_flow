@@ -109,7 +109,17 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
   useEffect(() => {
     live.current = true; title.current?.focus();
     void Promise.all([
-      Promise.all(['items', 'warehouses', 'partners'].map(kind => erpService.list(companyId, kind as 'items' | 'warehouses' | 'partners', '', 'name'))),
+      Promise.all((['items','warehouses','partners'] as const).map(async kind=>{
+        const page=await erpService.list(companyId,kind,'','name');
+        // Include recently registered partners beyond the first alphabetical page.
+        // Keep manual pagination available for very large directories.
+        while(kind==='partners'&&page.nextCursor&&page.records.length<500){
+          const next=await erpService.list(companyId,kind,'','name',page.nextCursor);
+          page.records.push(...next.records);
+          page.nextCursor=next.nextCursor;
+        }
+        return page;
+      })),
       direction === '출고' && isAdmin ? erpCustody.list(companyId) : Promise.resolve(null)
     ]).then(([[i, w, p], c]) => {
       if (!live.current) return;
@@ -189,6 +199,11 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
       return;
     }
     const { rows, payment } = previewResult.import.preview;
+    if(rows.some(row=>row.repaidQuantity)){
+      setJob(previewResult.import);setConfirmed(false);
+      setError('입고와 함께 차용이 자동 반환됩니다. 아래에서 반환 수량을 확인하고 확정해 주세요.');
+      return;
+    }
     const differs = (['supply', 'tax', 'total'] as const).some(key =>
       rows.reduce((sum, row) => sum + (row[key] || 0), 0) !== quickTotals[key]);
     if (differs || (payment?.status === 'PAID' && payment.reused > 0)) {
@@ -523,7 +538,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
             {moreMasters}
             {lines.map((line, index) => <fieldset ref={node => { controls.current[`line-${line.key}`] = node; }} tabIndex={-1} className="erp-movement-line erp-form-fields" key={line.key} disabled={busy || done}><legend>{index + 1}. {line.name || '품목 선택'}</legend>
               <ErpItemPicker companyId={companyId} item={items.find(item => item.id === line.itemId) || null} disabled={busy || done} creating={line.itemId === 'NEW'} excludeBundles={direction === '입고'} onCreate={direction === '입고' ? () => edit(index, { ...lineFor(null, direction), key: line.key, itemId: 'NEW' }) : undefined} onClear={() => edit(index, { ...lineFor(null, direction), key: line.key })} onSelect={item => { setItems(current => [...current.filter(old => old.id !== item.id), item]); edit(index, { ...lineFor(item, direction), key: line.key }); }} />
-              {(['code', 'name', 'specification', 'unit'] as const).map((key, i) => <label className="wf-field" key={key}><span>{['품목코드 *', '품목명 *', '규격', '단위 *'][i]}</span><input className="wf-input" value={line[key]} required={key !== 'specification'} readOnly={line.itemId !== 'NEW'} maxLength={[60, 120, 160, 20][i]} onChange={e => edit(index, { [key]: e.target.value })} /></label>)}
+              {(['code', 'name', 'specification', 'unit'] as const).map((key, i) => <label className="wf-field" key={key}><span>{[line.itemId==='NEW'?'품목코드 (자동 배정)':'품목코드 *', '품목명 *', '규격', '단위 *'][i]}</span><input className="wf-input" value={line[key]} placeholder={key==='code'&&line.itemId==='NEW'?'비워 두면 자동 배정':undefined} required={key !== 'specification' && !(key==='code'&&line.itemId==='NEW')} readOnly={line.itemId !== 'NEW'} maxLength={[60, 120, 160, 20][i]} onChange={e => edit(index, { [key]: e.target.value })} /></label>)}
               <label className="wf-field"><span>{direction}수량 *</span><input className="wf-input" required inputMode="decimal" value={line.quantity} onChange={e => edit(index, { quantity: e.target.value })} /></label>
               {direction === '출고' && <label className="wf-field"><span>금액 입력방식</span><select aria-label={`${index + 1}번 금액 입력방식`} className="wf-input" value={line.amountMode || 'UNIT'} onChange={e => edit(index, { amountMode: e.target.value as 'UNIT' | 'TOTAL' })}><option value="UNIT">판매단가 × 수량</option><option value="TOTAL">총출고금액 직접 입력</option></select><small>방식을 바꿔도 입력값을 보관하며 현재 선택한 방식만 반영합니다.</small></label>}
               {direction === '출고' && line.amountMode === 'TOTAL' ? <label className="wf-field"><span>총출고금액 ({currency} · {line.vatMode === 'INCLUDED' ? '포함' : line.vatMode === 'EXEMPT' ? '면세' : line.vatMode === 'ZERO' ? '영세' : '부가세별도'}) *</span><input aria-label={`${index + 1}번 총출고금액`} className="wf-input" required inputMode="decimal" value={line.totalAmount || ''} onChange={e => edit(index, { totalAmount: e.target.value })} /><small>이 품목 행 전체 수량의 {line.vatMode === 'INCLUDED' ? '부가세 포함 합계' : '공급가액 합계'}입니다. 문서 전체 합계는 미리보기에서 확인하세요.</small></label> : <label className="wf-field"><span>{direction === '입고' ? '신규 입고단가' : '판매단가'} ({currency}) *</span><input className="wf-input" required inputMode="decimal" value={line.price} onChange={e => edit(index, { price: e.target.value })} /></label>}
@@ -550,13 +565,17 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
     {job && <section className="wf-panel" aria-label="입출고 미리보기"><h3 ref={previewTitle} tabIndex={-1} className="wf-section-title">{done ? `${direction} 확정 완료` : `${direction} 미리보기`}</h3>
       {job.preview.purchasePayment && <p className="erp-notice">{job.preview.purchasePayment.status==='PAID'?'지급완료 · 입고일 전액 지급':'외상매입 · 미지급'} {purchaseMoney(job.preview.purchasePayment.amountMinor,job.preview.purchasePayment.currency)} {job.preview.purchasePayment.currency}</p>}
       {job.preview.payment?.status === 'PAID' ? <ErpPaymentSummary value={job.preview.payment} /> : job.preview.payment?.status === 'CREDIT' ? <p className="erp-notice">외상출고 · 입금 확인 후 미수금·수금에서 입금완료로 전환하세요.</p> : null}
+      {job.preview.rows.filter(r=>r.newItem||r.repaidQuantity).map(r=><p key={r.sourceRow} className="erp-notice">
+        {r.code} · {r.name}{r.newItem?' · 신규 품목':''}
+        {!!r.repaidQuantity&&<> · 자동 반환 {number(r.repaidQuantity)} · 미반환 {number(r.remainingBorrowed)} · 창고 순재고 {number(r.netQuantity)} {r.unit}</>}
+      </p>)}
       {job.preview.rows[0]?.partnerCode && <p className="erp-code">거래처 {job.preview.rows[0].partnerCode} · {job.preview.rows[0].partnerName}</p>}
       <p className="erp-code">거래번호: {job.preview.rows[0]?.documentNo || '검증 필요'}</p>
       {job.preview.errors.length > 0 && <p>확정 전 수정할 항목 {job.preview.errors.length}건이 있습니다. 입력값은 그대로 유지됩니다.</p>}
       {job.preview.errors.map((issue, i) => <div role="alert" className="erp-error" key={i}>{issue.row >= 10 ? `${issue.row - 9}번 품목: ` : ''}{issue.message}{issue.row >= 10 && issue.row - 10 < lines.length && <button type="button" className="wf-btn" onClick={() => focusInput({ field: 'movementLine', row: issue.row - 9 })}>{issue.row - 9}번 품목 수정</button>}</div>)}
       {job.preview.warnings.map((issue, i) => <p className="erp-notice" key={i}>{issue.message}</p>)}
       <dl className="erp-stock-totals"><div><dt>{direction === '출고' ? '공급가액 (부가세 제외)' : '매입 공급가액'}</dt><dd>{number(total('supply'))}<small>{currency}</small></dd></div><div><dt>부가세</dt><dd>{number(total('tax'))}<small>{currency}</small></dd></div><div><dt>{direction === '출고' ? '매출액 (부가세 포함)' : '거래 합계'}</dt><dd>{number(total('total'))}<small>{currency}</small></dd></div>
-        <div><dt>재고자산 {direction === '출고' ? '감소 (출고원가)' : '증가'}</dt><dd>{number(direction === '출고' ? job.preview.rows.reduce((sum, row) => sum + (row.stockMode === 'BORROW' ? 0 : row.cost || 0), 0) : total('value'))}<small>원</small></dd></div></dl>
+        <div><dt>재고자산 {direction === '출고' ? '감소 (출고원가)' : '증가'}</dt><dd>{number(direction === '출고' ? job.preview.rows.reduce((sum, row) => sum + (row.stockMode === 'BORROW' ? 0 : row.cost || 0), 0) : job.preview.rows.reduce((sum,r)=>sum+(r.afterValue??0)-(r.beforeValue??0),0))}<small>원</small></dd></div></dl>
       {direction === '출고' && <><p>원화 공급가액 매출 {number(total('value'))}원 · 매출총이익 (부가세 제외) {number(total('value') - total('cost'))}원</p><p className="wf-muted">매출총이익은 부가세 제외 공급가액에서 출고 재고원가를 차감합니다. 일반·조합 출고원가는 출고 창고의 이동평균원가로 계산합니다. 차용 판매는 입력한 평가금액을 사용하고 반환 시 실제 원가로 정산합니다. 아래 평균단가는 모든 창고를 합친 현재 재고 기준입니다.</p></>}
       <div className="erp-table-scroll"><table className="erp-table"><caption>품목별 전체 창고 재고 변동</caption><thead><tr><th>품목</th><th>전체 수량 전 → 후</th><th>전체 금액 전 → 후 (원)</th><th>평균단가 전 → 후 (원)</th></tr></thead><tbody>{job.preview.itemTotals?.map(row => <tr key={row.itemId}><td>{row.name || job.preview.rows.find(line => line.itemId === row.itemId)?.name}</td><td>{number(row.beforeQuantity)} → {number(row.quantity)}</td><td>{number(row.beforeValue)} → {number(row.value)}</td><td>{number(row.beforeQuantity ? row.beforeValue / row.beforeQuantity : null)} → {number(row.quantity ? row.value / row.quantity : null)}</td></tr>)}</tbody></table></div>
       {job.preview.rows.filter(row => row.bundle?.length).map(row => <div key={row.sourceRow}><h4>{row.name} 판매 당시 조합 구성</h4><ul>{row.bundle!.map(part => <li key={part.itemId}>{part.code} · {part.name}: {number(part.quantityScaled / 10000)} 차감 · 원가 {number(part.cost)}원</li>)}</ul></div>)}

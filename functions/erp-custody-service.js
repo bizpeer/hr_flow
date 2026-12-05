@@ -59,11 +59,8 @@ function createErpCustodyService({db,now=()=>new Date()}) {
       const loan=await custody.read('erpBorrowings',input.borrowingId),lot=await custody.read('erpCustodyLots',loan.lotId);custody.validate(lot);
       if(input.date<loan.date||input.quantityScaled>loan.outstandingQuantityScaled)fail('failed-precondition','차용일 이후, 미반환 수량 범위에서 반환해 주세요.');
       stock=await inventory(loan.itemId,loan.warehouseId);
-      const actual=M.averageCost(stock.value,stock.quantityScaled,input.quantityScaled),evaluation=M.allocation(loan.outstandingValue,0,input.quantityScaled,loan.outstandingQuantityScaled);
-      loan.outstandingQuantityScaled-=input.quantityScaled;loan.outstandingValue-=evaluation;loan.repaidQuantityScaled+=input.quantityScaled;
-      lot.borrowedQuantityScaled-=input.quantityScaled;lot.availableQuantityScaled+=input.quantityScaled;custody.validate(lot);
+      const {actual,evaluation,effect}=require('./erp-inbound-repayment').repay(custody,loan,lot,stock,input.quantityScaled,input.date);
       custody.put('erpBorrowings',input.borrowingId,loan);custody.put('erpCustodyLots',loan.lotId,lot);
-      const effect=M.zeroEffect();effect.outQuantityScaled=input.quantityScaled;effect.outValue=actual;effect.cogsKRW=actual-evaluation;
       row=movement(lot,effect,stock);Object.assign(summary,{name:lot.name,ownerName:lot.ownerName,warehouseName:lot.warehouseName,actualCost:actual,evaluationCost:evaluation,costDifference:actual-evaluation,remaining:loan.outstandingQuantityScaled/10000});
     } else {
       source=await record('erpCustodyJobs',input.sourceId);
@@ -78,7 +75,9 @@ function createErpCustodyService({db,now=()=>new Date()}) {
         custody.put(collection,id,change.before || {...current,availableQuantityScaled:0,borrowedQuantityScaled:0,deliveredQuantityScaled:0,cancelled:true});
       }
       if(source.row) {
-        if(state.revision!==source.committedLedgerRevision)fail('failed-precondition','후속 재고 거래가 있어 반환 취소가 불가능합니다.');
+        const chain=state.autoReversal;
+        const sibling=source.importId&&chain?.importId===source.importId&&chain.revision===state.revision&&chain.originalRevision===source.committedLedgerRevision;
+        if(state.revision!==source.committedLedgerRevision&&!sibling)fail('failed-precondition','후속 재고 거래가 있어 반환 취소가 불가능합니다.');
         stock=await inventory(source.row.itemId,source.row.warehouseId);
         row=movement({...source.row,ownerPartnerId:source.row.partnerId,ownerName:source.row.partnerName},M.reverse(source.row.effect),stock);
       }
@@ -116,7 +115,7 @@ function createErpCustodyService({db,now=()=>new Date()}) {
       if(fresh.row) {
         tx.create(parent.collection('erpMovements').doc(M.hash(['custody',id])),{...fresh.row,committedAt:at,committedBy:user.uid});
         tx.set(fresh.stock.ref,{...fresh.stock.before,quantity:fresh.row.afterQuantity,value:fresh.row.afterValue,updatedAt:at,operationId:id});
-        tx.set(fresh.stateRef,{...fresh.state,revision:fresh.state.revision+1,lastDate:old.input.date,lastOrder:fresh.row.order,updatedAt:at});
+        tx.set(fresh.stateRef,{...fresh.state,autoReversal:fresh.source?.importId?{importId:fresh.source.importId,originalRevision:fresh.source.committedLedgerRevision,revision:fresh.state.revision+1}:null,revision:fresh.state.revision+1,lastDate:old.input.date,lastOrder:fresh.row.order,updatedAt:at});
       }
       tx.set(fresh.custodyStateRef,{companyId:parent.id,revision:(fresh.custodyState.revision||0)+1,lastDate:old.input.date,updatedAt:at});
       if(fresh.source)tx.update(parent.collection('erpCustodyJobs').doc(fresh.source.id),{cancelledBy:id});

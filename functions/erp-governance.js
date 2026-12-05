@@ -7,7 +7,7 @@ const accessOf = user => (user.status||'ACTIVE')!=='ACTIVE'?'NONE':user.role ===
 // ERP authority is independent of the HR role. Never broaden authorizeContext.
 const isErpAdmin = user => ['ADMIN','MANAGER'].includes(accessOf(user));
 function requireAction(user,domain,action){
-  const reads={master:['itemSearch','list','inventory','purchaseHistory','bundleEstimate'],report:['meta','report','export']};
+  const reads={master:['stockSnapshot','itemSearch','list','inventory','purchaseHistory','bundleEstimate'],report:['meta','report','export']};
   if(accessOf(user)==='VIEW'&&!reads[domain]?.includes(action))fail('permission-denied','ERP 조회 전용 권한입니다. 등록·수정·취소는 담당 권한과 ADMIN 승인이 필요합니다.');
 }
 function requireDirection(user, direction) {

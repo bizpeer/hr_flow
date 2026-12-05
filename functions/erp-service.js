@@ -14,12 +14,14 @@ const normalize = value => value.normalize('NFKC').trim().replace(/\s+/gu, ' ').
 const hash = value => createHash('sha256').update(value).digest('hex');
 // Stable on retries and preview/commit. The caller reserves the normalized key
 // in the same transaction, including any other partners staged in this batch.
-async function partnerCode(companyId, id, occupied) {
+const partnerCode=(companyId,id,occupied)=>assignCode('P-',companyId,id,occupied);
+const itemCode=(companyId,id,occupied)=>assignCode('I-',companyId,id,occupied);
+async function assignCode(prefix,companyId, id, occupied) {
   for (let attempt = 0; attempt < 32; attempt++) {
-    const code = 'P-' + hash(JSON.stringify([companyId, id, attempt])).slice(0, 8).toUpperCase();
+    const code = prefix + hash(JSON.stringify([companyId, id, attempt])).slice(0, 8).toUpperCase();
     if (!await occupied(code)) return code;
   }
-  fail('aborted', '거래처 코드를 배정하지 못했습니다. 다시 시도해 주세요.');
+  fail('aborted', '기준정보 코드를 배정하지 못했습니다. 다시 시도해 주세요.');
 }
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 function text(value, label, max, required = false) {
@@ -97,10 +99,11 @@ function createErpService({ db, now = () => new Date() }) {
     const data = request.data;
     if (!object(data)) fail('invalid-argument', '요청 형식을 확인해 주세요.');
     const action = data.action;
-    if (!['itemSearch','list', 'save', 'inventory', 'purchaseHistory', 'bundleEstimate'].includes(action)) fail('invalid-argument', '지원하지 않는 ERP 요청입니다.');
+    if (!['stockSnapshot','itemSearch','list', 'save', 'inventory', 'purchaseHistory', 'bundleEstimate'].includes(action)) fail('invalid-argument', '지원하지 않는 ERP 요청입니다.');
     const user = await context(request, db, action === 'save' || action === 'purchaseHistory');
     const companyId = user.companyId, canManage = true;
     const companyRef = db.collection('companies').doc(companyId);
+    if(action==='stockSnapshot')return require('./erp-net-stock')({db,request,companyRef,context,verifyTenant});
     if(action==='itemSearch')return require('./erp-item-search').searchItems({request,companyRef,context,user,master:{normalize,text,hash,identifier,verifyTenant,view}});
     if (action === 'bundleEstimate') return require('./erp-bundle-estimate').estimateBundle({db, request, companyRef, context, now, master: {identifier, verifyTenant}});
     if (action === 'purchaseHistory') {
@@ -165,9 +168,9 @@ function createErpService({ db, now = () => new Date() }) {
       if (snapshot.exists) verifyTenant(previous, companyId);
       if ((previous?.revision || 0) !== data.expectedRevision) fail('aborted', '다른 사용자가 수정했습니다. 목록을 새로고침한 후 다시 편집해 주세요.');
       let input = data.values;
-      if (kind === 'partners' && !previous && object(input) && !text(input.code, '코드', 60)) {
-        const code = await partnerCode(companyId, id, async candidate => {
-          const key = hash('partners:code:' + normalize(candidate));
+      if (['partners','items'].includes(kind) && !previous && object(input) && !text(input.code, '코드', 60)) {
+        const code = await (kind==='items'?itemCode:partnerCode)(companyId, id, async candidate => {
+          const key = hash(kind+':code:' + normalize(candidate));
           return (await tx.get(companyRef.collection('erpKeys').doc(key))).exists;
         });
         input = { ...input, code };
@@ -209,4 +212,4 @@ function createErpService({ db, now = () => new Date() }) {
   };
 }
 
-module.exports = { createErpService: governedService(createErpService, 'master'), erpMaster: { validate, normalize, keys, hash, identifier, verifyTenant, partnerCode } };
+module.exports = { createErpService: governedService(createErpService, 'master'), erpMaster: { validate, normalize, keys, hash, identifier, verifyTenant, partnerCode, itemCode } };
