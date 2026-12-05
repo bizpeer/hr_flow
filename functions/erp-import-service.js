@@ -156,7 +156,11 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
       const id = `p_${hash(identity)}`;
       if (masters.has(`partners:${id}`)) return masters.get(`partners:${id}`);
       warnings.push(issue(row.sourceRow, `신규 거래처 ${p.name} 등록${!p.registrationNumber ? ' (등록번호 없음, 동명 거래처 자동 병합 안 함)' : ''}`, job.type));
-      return create('partners', id, { ...p, code: p.code || `AUTO-${hash(identity).slice(0, 16)}`, active: true, notes: '', type: 'BOTH' });
+      // Keep the fingerprints of already previewed jobs reproducible.
+      const code = p.code || (job.autoPartnerCode
+        ? await master.partnerCode(companyId, id, candidate => byCode('partners', candidate))
+        : `AUTO-${hash(identity).slice(0, 16)}`);
+      return create('partners', id, { ...p, code, active: true, notes: '', type: 'BOTH' });
     }
     async function stockFor(itemId, warehouseId) {
       const key = `${itemId}:${warehouseId}`; if (stocks.has(key)) return stocks.get(key);
@@ -216,6 +220,7 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
         const balance = await stockFor(item.id, warehouse.id), amount = amounts(row), key = `${item.id}:${warehouse.id}`;
         if (item.itemType === 'BUNDLE') balance.virtual = true;
         Object.assign(preview, { itemId: item.id, warehouseId: warehouse.id, warehouseName: warehouse.name, partnerName: partner?.name || '',
+          ...(job.autoPartnerCode && partner ? { partnerCode: partner.code } : {}),
           partnerId: partner?.id || null, newItem: !!item.isNew, newPartner: !!partner?.isNew, beforeQuantity: balance.quantityScaled / 10000, beforeValue: balance.value, ...amount });
         let movementId, cost = 0, bundle = null, effect, ownership = {};
         if (job.type === 'OPENING') {
@@ -360,7 +365,7 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
         const order = state.lastDate === movement.date ? state.lastOrder + 1 : 1;
         const parsed = parseManual(movement, { basisDate, order, documentNo: `MAN-${id.length <= 76 ? id : master.hash(id)}`, companyLabel: '직접 입력' });
         const options = optionsOf({ defaultWarehouseId: movement.warehouseId, partnerByRow: Object.fromEntries(parsed.rows.filter(() => movement.partnerId).map(row => [row.sourceRow, movement.partnerId])), allowNewItems: movement.allowNewItems, allowNewPartners: movement.allowNewPartners });
-        const job = { ...parsed, id, companyId: user.companyId, requestHash, initializeEmptyLedger: !state.basisDate && movement.direction === '입고',
+        const job = { ...parsed, id, companyId: user.companyId, requestHash, autoPartnerCode: true, initializeEmptyLedger: !state.basisDate && movement.direction === '입고',
           payment:movement.payment||null, status: 'PENDING', options, createdBy: user.uid, createdAt: now().toISOString(), source: { kind: 'MANUAL', name: `${movement.direction} 직접 등록`, size: 0, sha256: requestHash } };
         job.preview = (await plan(tx, parent, job)).preview;
         if (Buffer.byteLength(JSON.stringify(job)) > 850000) fail('resource-exhausted', '입력 행을 나눠 주세요.');
@@ -377,7 +382,7 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
       catch (error) { if (![409,412].includes(Number(error.code))) throw error; }
       const [metadata] = await file.getMetadata();
       if (metadata.metadata?.companyId !== user.companyId || metadata.metadata?.sha256 !== parsed.source.sha256 || Number(metadata.size) !== buffer.length || !/^\d+$/.test(String(metadata.generation))) fail('internal', '원본 파일 저장을 확인하지 못했습니다.');
-      const job = { ...data, id, companyId: user.companyId, status: 'PENDING', options, createdBy: user.uid, createdAt: now().toISOString(),
+      const job = { ...data, id, companyId: user.companyId, autoPartnerCode: true, status: 'PENDING', options, createdBy: user.uid, createdAt: now().toISOString(),
         source: { ...parsed.source, storagePath: sourcePath, generation: String(metadata.generation) } };
       return db.runTransaction(async tx => {
         await context(request, tx); const existing = await tx.get(ref);

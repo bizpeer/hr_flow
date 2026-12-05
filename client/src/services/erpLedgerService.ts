@@ -1,3 +1,4 @@
+import type { PartnerFilters, PartnerPage } from '../utils/erpPartnerReport';
 import {erpAccessOf,erpCanOperate,erpCanAdmin} from '../utils/erpAccess';
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../firebase';
@@ -43,6 +44,23 @@ async function call<T>(companyId: string, write: boolean, action: string, data: 
   return result.data as T;
 }
 export const erpLedgerService = {
+  async partnerReport(companyId: string, filters: PartnerFilters, previous?: string) {
+    const rows: PartnerPage['rows'] = [];
+    const scope = erpScope(companyId);
+    let cursor: PartnerPage['next'] = null, snapshot = previous;
+    do {
+      const page: PartnerPage = await call<PartnerPage>(companyId, false, previous ? 'export' : 'report',
+        { view: 'partner', filters, ...(snapshot ? { snapshot } : {}), ...(cursor ? { cursor } : {}) });
+      if (scope !== erpScope(companyId) || !page.snapshot || (snapshot && snapshot !== page.snapshot)) {
+        throw new Error('조회 권한 또는 원장이 변경되었습니다. 다시 조회해 주세요.');
+      }
+      snapshot = page.snapshot;
+      rows.push(...page.rows);
+      cursor = page.next;
+    } while (cursor);
+    rows.sort((a,b)=>a.date.localeCompare(b.date) || a.order-b.order || a.rowNo-b.rowNo || a.id.localeCompare(b.id));
+    return { rows, snapshot, filters };
+  },
   meta: (companyId: string) => call<ReportMeta>(companyId, false, 'meta'),
   report: (companyId: string, filters: ReportFilters, view: 'summary' | 'detail', cursor?: ReportCursor) => call<ErpReport>(companyId, false, 'report', { filters, view, ...(cursor ? { cursor } : {}) }),
   export: (companyId: string, report: ErpReport) => call<ErpReport>(companyId, false, 'export', { filters: report.filters, view: report.view, revision: report.revision, snapshot: report.snapshot }),

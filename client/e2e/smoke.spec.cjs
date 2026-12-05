@@ -451,7 +451,7 @@ test('ERP company masters and name search show independent inventory on desktop 
 
   await openErp(owner.page, '거래처 관리');
   await owner.page.getByRole('button', { name: '거래처 등록', exact: true }).click();
-  await owner.page.getByLabel('거래처코드 *', { exact: true }).fill('PART-001');
+  await expect(owner.page.getByLabel('거래처코드 (자동 배정)', { exact: true })).toHaveValue('');
   await owner.page.getByLabel('거래처명 *', { exact: true }).fill('자동점검 재사용 거래처');
   await owner.page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(owner.page.getByRole('button', { name: '자동점검 재사용 거래처 수정' })).toBeVisible();
@@ -459,6 +459,7 @@ test('ERP company masters and name search show independent inventory on desktop 
   await openErp(owner.page, '거래처 관리');
   await owner.page.getByLabel('거래처명 검색', { exact: true }).fill('자동점검 재사용');
   await expect(owner.page.getByRole('button', { name: '자동점검 재사용 거래처 수정' })).toBeVisible();
+  await expect(owner.page.getByRole('cell',{name:/^P-[A-F0-9]{8}$/})).toBeVisible();
 
   const foreign = await actorFor(browser, testInfo);
   await login(foreign, fixtures.accounts.adminB); await foreign.page.goto('/#/erp?menu=stock&view=items');
@@ -612,7 +613,7 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await actor.page.getByRole('combobox', { name: '입고 창고 *', exact: true }).selectOption('warehouse');
   await actor.page.getByLabel('거래일 *', { exact: true }).fill('2026-11-02');
   await actor.page.getByRole('combobox', { name: '거래처 *', exact: true }).selectOption('NEW');
-  await actor.page.getByLabel('거래처 코드', { exact: true }).fill('MANPART');
+  await expect(actor.page.getByLabel('거래처 코드', { exact: true })).toHaveValue('');
   await actor.page.getByLabel('거래처명 *', { exact: true }).fill('직접 거래처');
   await actor.page.getByLabel('입고수량 *', { exact: true }).fill('10');
   await actor.page.getByLabel('신규 입고단가 (KRW) *', { exact: true }).fill('200');
@@ -638,7 +639,10 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await actor.page.getByRole('option', {name:/0001 · 합성 품목/}).click();
   await actor.page.getByRole('combobox', { name: '출고 창고 *', exact: true }).selectOption('warehouse');
   await actor.page.getByLabel('거래일 *', { exact: true }).fill('2026-11-03');
-  await actor.page.getByRole('combobox', { name: '거래처 *', exact: true }).selectOption({ label: 'MANPART · 직접 거래처' });
+  const buyer=actor.page.getByRole('combobox',{name:'거래처 *',exact:true});
+  const assigned=buyer.locator('option').filter({hasText:'직접 거래처'});
+  await expect(assigned).toHaveText(/^P-[A-F0-9]{8} · 직접 거래처$/);
+  await buyer.selectOption({label:await assigned.innerText()});
   await actor.page.getByRole('combobox', { name: '1번 판매단가 부가세 구분', exact: true }).selectOption('INCLUDED');
   await actor.page.getByLabel('출고수량 *', { exact: true }).fill('5');
   await actor.page.getByLabel('판매단가 (KRW) *', { exact: true }).fill('330');
@@ -673,6 +677,23 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await dashboard.getByRole('heading',{name:'월별 경영 대시보드',exact:true}).scrollIntoViewIfNeeded();await actor.page.screenshot({path:testInfo.outputPath('erp-monthly-dashboard.png'),fullPage:true});
 
   expect(await actor.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await openErp(actor.page,'입출고 총괄·원장');
+  await actor.page.getByRole('button',{name:'거래처별 입출고·Excel'}).click();
+  const register=actor.page.getByRole('region',{name:'거래처별 입출고',exact:true});
+  await register.getByRole('button',{name:'입출고 조회'}).click();
+  const download=register.getByRole('button',{name:'조회 전체 Excel 다운로드'});
+  await expect(download).toBeEnabled({timeout:65000});
+  const trades=await financeExportDownload(actor.page,download,'xlsx');
+  expect(trades.find(s=>s.sheet==='입출고 상세').data.slice(1).map(r=>[r[3],r[11],r[16]])).toEqual([['입고',10,2200],['출고',5,1650]]);
+  expect(trades.find(s=>s.sheet==='거래처별 합계').data).toHaveLength(3);
+  await register.getByRole('combobox',{name:'조회 거래처'}).selectOption({index:1});
+  await register.getByLabel('거래 시작일').fill('2026-11-03');
+  await register.getByRole('combobox',{name:'입출고 구분'}).selectOption({label:'출고'});
+  await register.getByRole('button',{name:'입출고 조회'}).click();
+  await expect(download).toBeEnabled({timeout:65000});
+  const filtered=await financeExportDownload(actor.page,download,'xlsx');
+  expect(filtered.find(s=>s.sheet==='입출고 상세').data).toHaveLength(2);
+  expect(filtered.find(s=>s.sheet==='입출고 상세').data[1][16]).toBe(1650);
   expect(await readErpInventory(fixtures.companyB)).toEqual(foreignBefore);
 });
 

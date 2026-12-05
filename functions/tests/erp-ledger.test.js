@@ -33,6 +33,35 @@ const filters={from:'2026-11-02',to:'2026-11-30',search:'',itemId:'',warehouseId
 const report=(extra={},uid='admin',companyId='a')=>reports(request({action:'report',filters,view:'summary',...extra},uid,companyId));
 async function returned(type,source,qty){const job=await preview({type,sourceId:source.id,quantity:String(qty)});await commit(job);return job;}
 test('ERP correction and period ledger integration',async t=>{try{
+ await t.test('partner register includes signed returns outside the source period and guards exports',async()=>{
+  const rows=await base(),sale=rows.find(r=>r.direction==='출고');
+  const f={from:'2026-11-02',to:'2026-11-30',direction:'',partnerId:''};
+  const read=(patch={},extra={})=>report({view:'partner',filters:{...f,...patch},...extra});
+  const all=await read();assert.equal(all.rows.length,2);
+  assert.equal((await read({direction:'입고'})).rows.length,1);
+  const selected=await read({partnerId:sale.partnerId,direction:'출고'});
+  assert.equal(selected.rows[0].total,1650);
+  assert.ok(selected.rows[0].partnerCode);
+  assert.deepEqual((await read({}, {action:'export',snapshot:all.snapshot})).rows,all.rows);
+  await reject(read({direction:'출고'},{action:'export',snapshot:all.snapshot}),'failed-precondition');
+  await reject(report({view:'partner',filters:f},'foreign'),'permission-denied');
+  await returned('SALES_RETURN',sale,2);
+  await reject(read({},{action:'export',snapshot:all.snapshot}),'failed-precondition');
+  const later=await read({from:'2026-11-03'});
+  assert.equal(later.rows.length,1);assert.equal(later.rows[0].quantity,-20000);assert.equal(later.rows[0].total,-660);
+ });
+ await t.test('partner export crosses a same-day page boundary without skipping or repeating rows',async()=>{
+  const sale=(await base()).find(r=>r.direction==='출고');
+  const batch=db.batch();
+  for(let i=0;i<401;i++)batch.set(parent().collection('erpMovements').doc('page-'+i),{...sale,documentNo:'PAGE-'+i});
+  await batch.commit();
+  const query={view:'partner',filters:{from:sale.date,to:sale.date,direction:'출고',partnerId:sale.partnerId}};
+  const first=await report(query);
+  assert.ok(first.next);
+  const second=await report({...query,action:'export',snapshot:first.snapshot,cursor:first.next});
+  const ids=[...first.rows,...second.rows].map(r=>r.id);
+  assert.equal(second.next,null);assert.equal(ids.length,402);assert.equal(new Set(ids).size,402);
+ });
  await t.test('period opening, net receipts/issues, margin and detail/export share one revision',async()=>{
   const rows=await base(),r=await report();assert.equal(r.rows.length,1);assert.deepEqual([r.rows[0].openingQuantity,r.rows[0].inQuantity,r.rows[0].outQuantity,r.rows[0].closingQuantity],[10,10,5,15]);
   assert.deepEqual([r.totals.openingValue,r.totals.inValue,r.totals.outValue,r.totals.closingValue,r.totals.salesKRW,r.totals.marginKRW],[1000,2000,750,2250,1500,750]);

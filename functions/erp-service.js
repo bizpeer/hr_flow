@@ -12,6 +12,15 @@ const FIELDS = {
 };
 const normalize = value => value.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('ko-KR');
 const hash = value => createHash('sha256').update(value).digest('hex');
+// Stable on retries and preview/commit. The caller reserves the normalized key
+// in the same transaction, including any other partners staged in this batch.
+async function partnerCode(companyId, id, occupied) {
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const code = 'P-' + hash(JSON.stringify([companyId, id, attempt])).slice(0, 8).toUpperCase();
+    if (!await occupied(code)) return code;
+  }
+  fail('aborted', '거래처 코드를 배정하지 못했습니다. 다시 시도해 주세요.');
+}
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 function text(value, label, max, required = false) {
   if (value === undefined && !required) return '';
@@ -149,12 +158,21 @@ function createErpService({ db, now = () => new Date() }) {
     const id = identifier(data.id);
     if(data.requestId!==undefined)identifier(data.requestId);
     if (!Number.isSafeInteger(data.expectedRevision) || data.expectedRevision < 0) fail('invalid-argument', '자료 버전을 확인해 주세요.');
-    const values = validate(kind, data.values), ref = collection.doc(id);
+    const ref = collection.doc(id);
     return db.runTransaction(async tx => {
       await context(request, tx, true);
       const snapshot = await tx.get(ref), previous = snapshot.data();
       if (snapshot.exists) verifyTenant(previous, companyId);
       if ((previous?.revision || 0) !== data.expectedRevision) fail('aborted', '다른 사용자가 수정했습니다. 목록을 새로고침한 후 다시 편집해 주세요.');
+      let input = data.values;
+      if (kind === 'partners' && !previous && object(input) && !text(input.code, '코드', 60)) {
+        const code = await partnerCode(companyId, id, async candidate => {
+          const key = hash('partners:code:' + normalize(candidate));
+          return (await tx.get(companyRef.collection('erpKeys').doc(key))).exists;
+        });
+        input = { ...input, code };
+      }
+      const values = validate(kind, input);
       if (kind === 'items') {
         if (previous && (previous.itemType || 'STOCK') !== values.itemType) fail('failed-precondition','등록 후 일반·조합 유형은 변경할 수 없습니다. 새 품목코드로 등록해 주세요.');
         const sameLegacy = previous?.itemType === 'BUNDLE' && previous.components?.length === 1 && values.components.length === 1 &&
@@ -191,4 +209,4 @@ function createErpService({ db, now = () => new Date() }) {
   };
 }
 
-module.exports = { createErpService: governedService(createErpService, 'master'), erpMaster: { validate, normalize, keys, hash, identifier, verifyTenant } };
+module.exports = { createErpService: governedService(createErpService, 'master'), erpMaster: { validate, normalize, keys, hash, identifier, verifyTenant, partnerCode } };

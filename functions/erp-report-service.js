@@ -94,15 +94,17 @@ function createErpReportService({ db, now = () => new Date() }) {
     if (!['meta','report','export'].includes(input.action)) fail('invalid-argument', '조회 방식을 확인해 주세요.');
     const initial = await context(request), parent = db.collection('companies').doc(initial.companyId);
     if (input.action === 'meta' && ['filters','view','cursor','revision','snapshot'].some(key => input[key] !== undefined)) fail('invalid-argument', '기준일 조회 항목을 확인해 주세요.');
-    const filters = input.action === 'meta' ? null : filtersOf(input.filters);
+    const byPartner = input.view === 'partner';
+    const filters = input.action === 'meta' || byPartner ? null : filtersOf(input.filters);
     if (filters && !['summary','detail'].includes(input.view)) fail('invalid-argument', '총괄 또는 상세 원장을 선택해 주세요.');
-    if (input.action === 'export' && input.cursor != null) fail('invalid-argument', '내려받기는 전체 조회 범위를 사용합니다.');
+    if (!byPartner && input.action === 'export' && input.cursor != null) fail('invalid-argument', '내려받기는 전체 조회 범위를 사용합니다.');
     return db.runTransaction(async tx => {
       const user = await context(request, tx), canManage = true;
       const stateDoc = await tx.get(parent.collection('erpState').doc('ledger')), state = stateDoc.data();
       if (state) master.verifyTenant(state, user.companyId);
       const meta = { companyId: user.companyId, canManage, basisDate: state?.basisDate || null, lastDate: state?.lastDate || null, revision: state?.revision || 0 };
       if (input.action === 'meta') return meta;
+      if (byPartner) return require('./erp-partner-report').partnerReport(tx, parent, input, meta);
       if (!state?.basisDate) return { ...meta, filters, view: input.view, rows: [], totalRows: 0, totals: null, nextCursor: null };
       if (filters.from <= state.basisDate) fail('invalid-argument', `기초재고는 ${state.basisDate} 마감 기준입니다. 조회 시작일은 다음 날부터 선택해 주세요.`);
       if (input.revision !== undefined && input.revision !== state.revision) fail('failed-precondition', '원장이 변경되었습니다. 다시 조회한 뒤 내려받아 주세요.');

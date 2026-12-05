@@ -1,3 +1,4 @@
+import { ErpPartnerReport } from './ErpPartnerReport';
 import { useEffect, useRef, useState } from 'react';
 import { Download, ListFilter, RotateCcw } from 'lucide-react';
 import { erpService } from '../services/erpService';
@@ -15,6 +16,7 @@ export function ErpReportPanel({companyId,canManage,onStatement}:{companyId:stri
   const [warehouses,setWarehouses]=useState<ErpRecord[]>([]),[cursor,setCursor]=useState<ErpCursor|null>(null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const [editing,setEditing]=useState<{type:CorrectionType;source?:ReportRow;key:string}|null>(null);
+  const [partners,showPartners]=useState(false);
   const live=useRef(true);
   useEffect(()=>{live.current=true;void Promise.all([erpLedgerService.meta(companyId),erpService.list(companyId,'warehouses','','name')]).then(([m,w])=>{
     if(!live.current)return;setMeta(m);setWarehouses(w.records);setCursor(w.nextCursor);
@@ -33,6 +35,12 @@ export function ErpReportPanel({companyId,canManage,onStatement}:{companyId:stri
     setNotice(`전체 ${data.totalRows}행을 Excel로 내려받았습니다.`);
   }
   return <div className="erp-reports">
+    <div className="erp-actions" role="group" aria-label="입출고 조회 기준">
+      <button className={partners ? 'wf-btn' : 'wf-btn wf-btn-primary'} aria-pressed={!partners} disabled={busy} onClick={()=>showPartners(false)}>품목별 총괄·원장</button>
+      <button className={partners ? 'wf-btn wf-btn-primary' : 'wf-btn'} aria-pressed={partners} disabled={busy} onClick={()=>showPartners(true)}>거래처별 입출고·Excel</button>
+    </div>
+    {partners && <ErpPartnerReport key={companyId} companyId={companyId} />}
+    <div hidden={partners} className="erp-reports" style={partners ? {display:'none'} : undefined}>
     <section className="wf-panel" aria-label="기간별 원장 조회 조건"><div className="erp-list-head"><h2 className="wf-section-title">기간별 입출고 총괄·상세 원장</h2>{canManage&&<button className="wf-btn" disabled={busy||!meta?.basisDate} onClick={()=>edit('COUNT')}>재고 조정</button>}</div>
       <p className="wf-muted">{meta?.basisDate?`기초재고 마감일 ${meta.basisDate} · ${meta.canManage?'금액·원가 조회':'수량 조회 전용'}`:'확정된 기초재고가 있어야 기간별 조회를 시작할 수 있습니다.'}</p>
       <fieldset className="erp-form-fields" disabled={busy}>
@@ -58,5 +66,6 @@ export function ErpReportPanel({companyId,canManage,onStatement}:{companyId:stri
       {report.nextCursor&&<button className="wf-btn" disabled={busy} onClick={()=>void run(async()=>{const r=await erpLedgerService.report(companyId,report.filters,report.view,report.nextCursor!);if(live.current)setReport({...r,rows:[...report.rows,...r.rows]});})}>원장 더 보기</button>}
       <p className="erp-form-note">금액은 별도 표기 없는 경우 원화입니다. 매출마진은 순매출에서 순매출원가를 뺀 값이며, 실사·장부금액 조정 및 매입반품 원가차이는 포함하지 않습니다.</p>
     </section>}
+    </div>
   </div>;
 }

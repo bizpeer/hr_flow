@@ -65,6 +65,15 @@ test('company-scoped ERP master data and inventory', async t => {
         await reject(save('items', 'blocked', item()), 'permission-denied');
       }
     });
+    await t.test('blank partner codes are assigned inside the tenant transaction and reserved against manual duplicates', async () => {
+      await reset();
+      const values = { name:'자동 거래처', country:'KR', type:'BOTH', active:true, code:'' };
+      const [a,b] = await Promise.all(['auto1','auto2'].map(id=>save('partners',id,values)));
+      assert.match(a.record.code,/^P-[0-9A-F]{8}$/);
+      assert.notEqual(a.record.code,b.record.code);
+      await assert.rejects(save('partners','duplicate',{...values,code:a.record.code.toLowerCase()}),e=>e.code==='already-exists');
+      await assert.rejects(save('partners','auto1',values,1),e=>e.code==='invalid-argument');
+    });
     await t.test('code reservations handle concurrent creation, rename and stale edits', async () => {
       await reset();
       const results = await Promise.allSettled([save('items', 'one', item()), save('items', 'two', item({ code: ' ０００１ ' }))]);
