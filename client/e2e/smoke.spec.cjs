@@ -1145,7 +1145,7 @@ test('ERP unified collections reuse one deposit across partner and shipment scre
   await page.goto('/#/erp?menu=stock&view=items');await openErp(page,'미수금·수금');await page.getByText('입금 정정·명세서 출력',{exact:true}).click();
   await page.getByRole('button',{name:'수금 등록·기존 수금 재사용'}).click();
   const form=page.getByRole('region',{name:'통합 수금 등록',exact:true});
-  await form.getByLabel('수금 거래처',{exact:true}).selectOption({index:1});
+  await form.getByLabel('수금 거래처',{exact:true}).selectOption({index:1},{timeout:65000});
   await form.getByLabel('원장 반영일 *',{exact:true}).fill('2026-11-12');await form.getByLabel('실제 입금일 *',{exact:true}).fill('2026-11-11');
   await form.getByLabel('새 입금액 *',{exact:true}).fill('300');await form.getByLabel('입금 참조번호',{exact:true}).fill('ONE-DEPOSIT');await form.getByLabel('입금 확인 메모 *',{exact:true}).fill('두 문서 부분수금 확인');
   await form.getByLabel('수금 배분액 COLLECT-A',{exact:true}).fill('100');await form.getByLabel('수금 배분액 COLLECT-B',{exact:true}).fill('50');

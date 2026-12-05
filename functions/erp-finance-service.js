@@ -40,7 +40,7 @@ function createErpFinanceService({ db, now = () => new Date(), renderFinancePdf 
   const exportReport=createFinanceExportHandler({db,now,context,load,dashboard,renderPdf:renderFinancePdf});
   const settlement = createSettlementHandler({db,now,context,load});
   return async request => {
-    const input = M.exactObject(request.data, ['action','companyId','from','to','partnerId','offset','snapshot','id','input','fingerprint','month','format','documentId','search','status']);
+    const input = M.exactObject(request.data, ['action','companyId','from','to','partnerId','offset','snapshot','id','input','fingerprint','month','format','documentId','search','status','shipmentStatus']);
     if (!['collectionPreview','collectionCommit','shipmentRecoveryPreview','shipmentRecoveryCommit','shipmentList','shipmentDetail','supplierReport','supplierPost','partnerMonth','partnerMonthExport','dashboardExport','statementExport','dashboard','paymentPreview','paymentCommit','report','preview','commit','settlementReport','settlementPreview','settlementCommit'].includes(input.action)) fail('invalid-argument', '수금 요청을 확인해 주세요.');
     if(input.action.startsWith('shipmentRecovery')){const user=await context(request);return recovery(request,input,user,db.collection('companies').doc(user.companyId));}
     if(input.action.startsWith('shipment')){const user=await context(request);return shipments(request,input,db.collection('companies').doc(user.companyId));}
