@@ -605,6 +605,7 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     assert.equal((await records('erpSupplierPayments')).length,1);
     assert.equal((await records('erpReceipts')).length,0);
     const row=await report(),m=await month();
+    assert.equal(row.history.find(h=>h.id===id).cancelled,false);
     assert.deepEqual([row.purchases,row.paid,row.balance,m.paid,m.payable,m.outstanding],[1100,600,500,600,500,0]);
     const print={action:'partnerMonthExport',month:'2026-11',partnerId:'buyer',snapshot:before.snapshot,format:'DATA'};
     await reject(finance(req(print)));
@@ -616,6 +617,7 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     assert.deepEqual([carried.openingPayable,carried.paid,carried.payable],[500,0,500]);
     const cancel={type:'CANCEL',sourceId:id,notes:'정정'};
     await finance(req(postPayment(row,'undo',cancel)));
+    assert.equal((await report()).history.find(h=>h.id===id).cancelled,true);
     assert.equal((await report()).balance,1100);
     await reject(finance(req(postPayment(await report(),'again',cancel))));
     await parent().collection('erpGovernance').doc('control').set({closedThrough:'2026-11-30'},{merge:true});

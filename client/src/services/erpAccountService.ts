@@ -62,7 +62,7 @@ export interface PartnerMonthRow {
   importedPayable:number; openingPayable:number; paid:number; payable:number; supplierCredit:number; opening:number; imported:number; purchases:number; sales:number; receipts:number; outstanding:number; refund:number;
 }
 export interface PartnerMonth {companyId:string; month:string; from:string; asOf:string; rows:PartnerMonthRow[]}
-export interface SupplierPayment {id:string;date:string;type:'PAY'|'RETURN'|'CANCEL'|'OPENING';openingMinor:number;documentNo:string;paidMinor:number;method:string;notes:string;sourceId:string}
+export interface SupplierPayment {cancelled:boolean;id:string;date:string;type:'PAY'|'RETURN'|'CANCEL'|'OPENING';openingMinor:number;documentNo:string;paidMinor:number;method:string;notes:string;sourceId:string}
 export interface SupplierRow {partnerId:string;partnerName:string;code:string;currency:string;opening:number;purchases:number;paid:number;balance:number;snapshot:string;history:SupplierPayment[]}
 export interface SupplierReport {companyId:string;asOf:string;rows:SupplierRow[];partnersForOpening:{id:string;name:string;code:string;snapshot:string}[]}
 export type SupplierInput=Pick<SupplierPayment,'date'|'type'|'notes'> & {partnerId:string;currency:string;amount?:string;method?:string;sourceId?:string;confirmed?:boolean};

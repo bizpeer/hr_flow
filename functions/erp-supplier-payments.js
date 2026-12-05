@@ -139,6 +139,10 @@ async function handle({db,now,context},request,input,parent) {
         return {companyId,id:ref.id,idempotent:false};
       }
       const {daily,...summary}=row;
+      // Resolve reversals across the entire ledger before filtering by payment date.
+      // Keep this display flag out of the transaction snapshot.
+      const cancelled=new Set(row.history.filter(h=>h.type==='CANCEL').map(h=>h.sourceId));
+      summary.history=row.history.map(h=>({...h,cancelled:cancelled.has(h.id)}));
       rows.push({...summary,partnerName:partner?.name || '거래처 미연결',code:partner?.code || '',snapshot});
     }
     if (write) fail('failed-precondition','매입·지급 내역이나 거래처가 변경되었습니다. 다시 조회해 주세요.');

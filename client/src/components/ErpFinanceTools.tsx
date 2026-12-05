@@ -60,7 +60,7 @@ function DocumentSettlement({companyId,onDocument}: {companyId: string;onDocumen
 }
 
 export function ErpFinanceTools({companyId,view,onDocument}:{companyId:string;view:'suppliers'|'monthly'|'settlement';onDocument:(source:string)=>void}){
-  if(view==='suppliers')return <ErpSuppliers companyId={companyId} onSaved={()=>{}}/>;
+  if(view==='suppliers')return <ErpSuppliers companyId={companyId}/>;
   if(view==='monthly')return <ErpPartnerMonth companyId={companyId} refresh={0}/>;
   return <DocumentSettlement companyId={companyId} onDocument={onDocument}/>;
 }
