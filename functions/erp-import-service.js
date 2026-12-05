@@ -310,14 +310,28 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
       for (const b of balances.filter(row => row.itemId === itemId)) { quantity += BigInt(Math.round(b.quantity * 10000)) - BigInt(Math.round(b.beforeQuantity * 10000)); value += BigInt(b.value - b.beforeValue); }
       return { itemId, name:masters.get(`items:${itemId}`)?.name || '', beforeQuantity, beforeValue, quantity: safe(quantity, '수량') / 10000, value: safe(value) };
     }).sort((a,b) => a.itemId.localeCompare(b.itemId)) : [];
+    let purchasePayment=null;
+    if(job.purchasePayment && !errors.length){
+      const first=previews[0], {minor}=require('./erp-finance-model');
+      if(!first?.partnerId || previews.some(r=>r.direction!=='입고'||r.partnerId!==first.partnerId||r.currency!==first.currency||r.date!==first.date))
+        fail('invalid-argument','같은 거래처·통화·입고일의 매입만 함께 등록할 수 있습니다.');
+      const amountMinor=previews.reduce((sum,r)=>M.signed(sum+minor(r.supply,r.currency)+minor(r.tax,r.currency)),0);
+      purchasePayment={...job.purchasePayment,amountMinor,currency:first.currency,date:first.date,partnerId:first.partnerId,partnerName:first.partnerName,documentNo:first.documentNo};
+      if(purchasePayment.status==='PAID'){
+        const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(now());
+        if(first.date>today)fail('invalid-argument','미래 입고일에는 지급완료를 등록할 수 없습니다.');
+        if(amountMinor && (await tx.get(parent.collection('erpSupplierPayments').select().limit(20000))).size>=20000)
+          fail('resource-exhausted','지급 원장 한도에 도달했습니다.');
+      }
+    }
     let payment=null;
     if(job.payment?.status==='PAID'&&!errors.length){
       const base=await loadFinance(tx,parent),staged=[...writes.values()].filter(w=>w.ref.parent.id==='erpMovements').map(w=>({...w.data,id:w.ref.id}));
       const data={...base,movements:[...base.movements,...staged],events:[...base.events,...salesEvents(staged)]};
       payment=planPayment(data,{...job.payment,date:job.rows[0].date,documentId:hash(master.normalize(job.rows[0].documentNo))},{id:job.id,kind:'SHIPMENT',companyId,createdAt:job.createdAt,createdBy:job.createdBy},{allowZero:true});
     }
-    const fingerprint = hash({ schema: 3, payment:payment?.fingerprint||null, state, rows: previews, masters: [...masterState], source: job.source.sha256, options, errors, itemTotals, balances, custody:custody.snapshot() });
-    return { preview: { fingerprint, payment:payment?{status:'PAID',...payment.summary}:job.payment?.status==='CREDIT'?{status:'CREDIT'}:null, rows: previews, errors, warnings, balances, itemTotals, canCommit: !errors.length && !!previews.length,
+    const fingerprint = hash({ schema: 3, ...(purchasePayment?{purchasePayment}:{}), payment:payment?.fingerprint||null, state, rows: previews, masters: [...masterState], source: job.source.sha256, options, errors, itemTotals, balances, custody:custody.snapshot() });
+    return { preview: { fingerprint, purchasePayment, payment:payment?{status:'PAID',...payment.summary}:job.payment?.status==='CREDIT'?{status:'CREDIT'}:null, rows: previews, errors, warnings, balances, itemTotals, canCommit: !errors.length && !!previews.length,
       newItems: [...masters.values()].filter(r => r.isNew && r.unit).length, newPartners: [...masters.values()].filter(r => r.isNew && r.country).length },
       writes, stocks, documents, state, stateRef, custody, posting, payment, last: sorted.at(-1) };
   }
@@ -329,6 +343,11 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
     const user = await context(request), parent = db.collection('companies').doc(user.companyId), collection = parent.collection('erpImports');
     if (input.action === 'openingList') return db.runTransaction(async tx=>{await context(request,tx);return O.openingList(tx,parent,now);});
     if (input.action === 'template') {
+      if(input.type==='BOOTSTRAP'){
+        const bytes=await require('./erp-bootstrap-service').bootstrapTemplate();
+        await context(request);
+        return {name:'기초통합이관_미지급포함.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',base64:bytes.toString('base64')};
+      }
       const files = { OPENING: '기초재고_이관_입력양식.xlsx', MOVEMENTS: '거래별_입출고_입력양식.xlsx' };
       if (!Object.hasOwn(files, input.type)) fail('invalid-argument', '양식 종류를 선택해 주세요.');
       const bytes = await require('node:fs/promises').readFile(require('node:path').join(__dirname, 'assets', 'erp', files[input.type]));
@@ -366,7 +385,7 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
         const parsed = parseManual(movement, { basisDate, order, documentNo: `MAN-${id.length <= 76 ? id : master.hash(id)}`, companyLabel: '직접 입력' });
         const options = optionsOf({ defaultWarehouseId: movement.warehouseId, partnerByRow: Object.fromEntries(parsed.rows.filter(() => movement.partnerId).map(row => [row.sourceRow, movement.partnerId])), allowNewItems: movement.allowNewItems, allowNewPartners: movement.allowNewPartners });
         const job = { ...parsed, id, companyId: user.companyId, requestHash, autoPartnerCode: true, initializeEmptyLedger: !state.basisDate && movement.direction === '입고',
-          payment:movement.payment||null, status: 'PENDING', options, createdBy: user.uid, createdAt: now().toISOString(), source: { kind: 'MANUAL', name: `${movement.direction} 직접 등록`, size: 0, sha256: requestHash } };
+          purchasePayment:movement.direction==='입고'?(movement.purchasePayment||{status:'CREDIT'}):null, payment:movement.payment||null, status: 'PENDING', options, createdBy: user.uid, createdAt: now().toISOString(), source: { kind: 'MANUAL', name: `${movement.direction} 직접 등록`, size: 0, sha256: requestHash } };
         job.preview = (await plan(tx, parent, job)).preview;
         if (Buffer.byteLength(JSON.stringify(job)) > 850000) fail('resource-exhausted', '입력 행을 나눠 주세요.');
         tx.create(ref, job); return { import: expose(id, job) };
@@ -423,6 +442,16 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
       const timestamp = now().toISOString();
       // All authorization, duplicate, master and balance reads are complete before any writes.
       fresh.custody.flush(timestamp);
+      const paid=fresh.preview.purchasePayment;
+      if(paid?.status==='PAID' && paid.amountMinor>0){
+        const paymentId='in_'+hash([user.companyId,id]).slice(0,48);
+        tx.create(parent.collection('erpSupplierPayments').doc(paymentId),{
+          companyId:user.companyId,partnerId:paid.partnerId,partnerName:paid.partnerName,currency:paid.currency,
+          type:'PAY',paidMinor:paid.amountMinor,method:paid.method,date:paid.date,documentNo:paid.documentNo,
+          notes:'',sourceKind:'INBOUND',sourceId:'',importId:id,createdBy:user.uid,committedAt:timestamp
+        });
+        tx.create(parent.collection('erpAudit').doc(),{companyId:user.companyId,actorId:user.uid,action:'SUPPLIER_PAY',paymentId,importId:id,at:timestamp});
+      }
       if(fresh.payment)flushPayment(tx,parent,fresh.payment,timestamp);
       for (const entry of fresh.writes.values()) tx.set(entry.ref,entry.pendingRecord?{...entry.data,updatedAt:timestamp,updatedBy:user.uid,pendingOpening:{...entry.data.pendingOpening,confirmedAt:timestamp,confirmedBy:user.uid}}:entry.data);
       for (const entry of fresh.documents.values()) tx.create(entry.ref, entry.data);

@@ -618,6 +618,10 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await actor.page.getByLabel('입고수량 *', { exact: true }).fill('10');
   await actor.page.getByLabel('신규 입고단가 (KRW) *', { exact: true }).fill('200');
   await actor.page.getByRole('checkbox', { name: '입력한 거래처를 이 회사에 저장하고 재사용합니다.', exact: true }).check();
+  const inboundTerms=actor.page.getByRole('combobox',{name:'입고 결제방식 *',exact:true});
+  await expect(inboundTerms).toHaveValue('CREDIT');
+  await inboundTerms.selectOption('PAID');
+  await actor.page.getByRole('checkbox',{name:/입고일에 부가세 포함 전액/}).check();
   const history = actor.page.getByRole('region', { name: '기존 입고단가 비교', exact: true });
   await expect(history.getByRole('cell', { name: /100 KRW/ })).toBeVisible({ timeout: 65000 });
   await actor.page.getByRole('button', { name: '검증·미리보기', exact: true }).click();
@@ -626,6 +630,7 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   expect((await readErpInventory(fixtures.companyA)).balances).toEqual([{ quantity: 10, value: 1000 }]);
   await actor.page.getByLabel('신규 입고단가 (KRW) *', { exact: true }).fill('250'); await expect(preview).toHaveCount(0);
   await actor.page.getByLabel('신규 입고단가 (KRW) *', { exact: true }).fill('200');
+  await actor.page.getByRole('checkbox',{name:/입고일에 부가세 포함 전액/}).check();
   await actor.page.getByRole('button', { name: '검증·미리보기', exact: true }).click();
   await expect(preview.getByRole('cell', { name: '100 → 150', exact: true })).toBeVisible({ timeout: 65000 });
   await preview.getByRole('checkbox', { name: '수량·단가·거래처와 재고 변동을 확인했습니다.', exact: true }).check();
@@ -697,6 +702,16 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await openErp(actor.page,'미수금·수금');
   const suppliers=actor.page.getByRole('region',{name:'매입대금·미지급금',exact:true});
   await suppliers.getByRole('button',{name:'매입대금·미지급금',exact:true}).click();
+  const supplierResult=await call('manageErpFinance',{action:'supplierReport'});
+  const paidSupplier=supplierResult.rows.find(r=>r.partnerName==='직접 거래처');
+  expect(paidSupplier).toMatchObject({purchases:2200,paid:2200,balance:0});
+  await suppliers.getByText('기초 미지급금 이관',{exact:true}).click({timeout:65000});
+  await suppliers.getByLabel('기초 미지급 거래처').selectOption(paidSupplier.partnerId);
+  await suppliers.getByLabel('미지급 이관 기준일').fill('2026-11-01');
+  await suppliers.getByLabel('기초 미지급잔액',{exact:true}).fill('2200');
+  await suppliers.getByRole('checkbox',{name:/기존 매입과 중복/}).check();
+  await suppliers.getByRole('button',{name:'기초 미지급금 이관 확정'}).click();
+  await expect(suppliers.getByText('기초 미지급금을 이관했습니다.',{exact:true})).toBeVisible({timeout:65000});
   await suppliers.getByRole('button',{name:'지급 등록·이력'}).click({timeout:65000});
   await suppliers.getByLabel('지급·환급일',{exact:true}).fill('2026-11-12');
   await suppliers.getByLabel('지급액 (KRW)',{exact:true}).fill('700');
@@ -710,8 +725,8 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await statement.getByLabel('정산 월',{exact:true}).fill('2026-11');
   await statement.getByRole('row').filter({hasText:'2,200'}).getByRole('button',{name:'정산서 출력'}).click({timeout:65000});
   const bookAP=await financeExportDownload(actor.page,statement.getByRole('button',{name:'월간 정산서 Excel'}),'xlsx');
-  expect(bookAP.find(s=>s.sheet==='월간 정산').data[1].slice(-4)).toEqual([0,700,1500,0]);
-  expect(bookAP.find(s=>s.sheet==='매입 지급 상세').data).toHaveLength(3);
+  expect(bookAP.find(s=>s.sheet==='월간 정산').data[1].slice(-4)).toEqual([2200,2900,1500,0]);
+  expect(bookAP.find(s=>s.sheet==='매입 지급 상세').data).toHaveLength(5);
   expect(JSON.stringify(bookAP)).not.toContain('private-supplier-note');
   await financeExportDownload(actor.page,statement.getByRole('button',{name:'월간 정산서 PDF·인쇄'}),'pdf');
   expect(await readErpInventory(fixtures.companyB)).toEqual(foreignBefore);

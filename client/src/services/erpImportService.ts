@@ -7,7 +7,9 @@ import { useAuthStore } from '../store/authStore';
 
 export type ErpImportType = 'OPENING' | 'MOVEMENTS';
 export interface ManualLine { code: string; name: string; specification: string; unit: string; taxType: string; quantity: string; price: string; notes: string; vatMode?: 'INCLUDED' | 'EXCLUDED' | 'EXEMPT' | 'ZERO'; amountMode?: 'UNIT' | 'TOTAL'; totalAmount?: string; fulfillment?: 'DIRECT' | 'HOLD' | 'BORROW'; custodyLotId?: string; borrowValue?: string }
+export type PurchasePayment={status:'CREDIT'}|{status:'PAID';method:string;confirmed:boolean};
 export interface ManualMovement {
+  purchasePayment?:PurchasePayment;
   payment?:{status:'CREDIT'}|({status:'PAID'}&PaymentOptions);
   direction: '입고' | '출고'; date: string; warehouseId: string; partnerId?: string;
   partner?: { code: string; name: string; country: string; registrationNumber: string };
@@ -30,7 +32,7 @@ export interface ErpImport {
   id: string; companyId: string; type: ErpImportType; status: 'PENDING' | 'COMMITTED' | 'CANCELLED';
   basisDate: string; companyLabel: string; source: { kind?: 'XLSX' | 'MANUAL' | 'PENDING_OPENING'; name: string; size: number; sha256: string };
   createdAt: string; committedAt: string | null;
-  preview: { payment?:({status:'CREDIT'}|({status:'PAID'}&PaymentSummary))|null; fingerprint: string; rows: ErpImportRow[]; errors: ErpImportIssue[]; warnings: ErpImportIssue[];
+  preview: { purchasePayment?:(PurchasePayment & {amountMinor:number;currency:string;date:string})|null; payment?:({status:'CREDIT'}|({status:'PAID'}&PaymentSummary))|null; fingerprint: string; rows: ErpImportRow[]; errors: ErpImportIssue[]; warnings: ErpImportIssue[];
     canCommit: boolean; newItems: number; newPartners: number;
     itemTotals?: { itemId: string; name?: string; beforeQuantity: number; beforeValue: number; quantity: number; value: number }[];
     balances: { itemId: string; warehouseId: string; beforeQuantity: number; beforeValue: number; quantity: number; value: number }[] };
@@ -46,11 +48,13 @@ export interface ErpBootstrapSummary {
   ownedQuantity: number; ownedValue: number;
   borrowingCount: number; borrowedQuantity: number; borrowedValue: number;
   netBookQuantity: number; netBookValue: number;
-  partnerCount: number; receivableCount: number;
+  partnerCount: number; receivableCount: number; payableCount?:number;
+  payableTotals?: {currency:string;amountMinor:number}[]; supplierCreditTotals?: {currency:string;amountMinor:number}[];
   receivableTotals: { currency: string; amountMinor: number }[];
 }
 export interface ErpLedgerComparison {
   inventoryQuantity: number; inventoryValue: number;
+  payableTotals?: {currency:string;amountMinor:number}[]; supplierCreditTotals?: {currency:string;amountMinor:number}[];
   receivableTotals: { currency: string; amountMinor: number }[];
   bundleCount: number; pendingQuantity: number; pendingUnknownCount?: number; monthCloseCount: number; approvalCount: number;
 }
@@ -74,6 +78,7 @@ export interface ErpBootstrapJob {
     };
   } | null;
   borrowings: { code: string; name: string; warehouseName: string; quantity: number; evaluationValue: number; ownerName: string; buyerName: string; date: string }[];
+  payables?: {date:string;partnerCode:string;partnerName:string;currency:string;amountMinor:number;documentNo:string}[];
   receivables: { date: string; partnerCode: string; partnerName: string; currency: string; amountMinor: number; documentNo: string }[];
   createdAt: string; committedAt: string | null;
 }
@@ -104,7 +109,7 @@ export const erpImportService = {
   commit: (companyId: string, job: ErpImport) => jobCall(companyId, 'commit', { id: job.id, fingerprint: job.preview.fingerprint }),
   cancel: (companyId: string, id: string) => jobCall(companyId, 'cancel', { id }),
   list: (companyId: string) => call<{ imports: ErpImportSummary[] }>(companyId, 'list'),
-  template: (companyId: string, type: ErpImportType) => call<ErpSourceFile>(companyId, 'template', { type }),
+  template: (companyId: string, type: ErpImportType|'BOOTSTRAP') => call<ErpSourceFile>(companyId, 'template', { type }),
   source: (companyId: string, id: string) => call<ErpSourceFile>(companyId, 'downloadSource', { id }),
 };
 async function bootstrapCall(companyId: string, action: string, data: Record<string, unknown>) {

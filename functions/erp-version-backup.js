@@ -79,7 +79,7 @@ module.exports = function versionBackup({ LEDGER_COLLECTIONS, cmp, digest, sha, 
   }
 
   const financeKeys = ['type', 'direction', 'bundleParentId', 'partnerId', 'partnerName', 'currency', 'supply', 'tax',
-    'documentNo', 'date', 'operationType', 'sourceId', 'refundSupply', 'refundTax', 'amountMinor', 'reference'];
+    'documentNo', 'date', 'operationType', 'sourceId', 'refundSupply', 'refundTax', 'amountMinor', 'reference','value','refundKRW'];
 
   // Full payloads live only for the current page. Keep just the financial keys
   // needed to resolve cancellations and sales returns in the shared AR model.
@@ -88,7 +88,7 @@ module.exports = function versionBackup({ LEDGER_COLLECTIONS, cmp, digest, sha, 
     await checkFence(companyRef, sourceVersion, sourceRevision);
     const names = await presentCollections(sourceRoot);
     const checks = Object.fromEntries(checkNames.map(key => [key, { count: 0, digest: digest([]) }]));
-    const movements = [], receipts = [];
+    const movements = [], receipts = [], suppliers=[];
     let documentCount = 0, fingerprint = emptyHash, maxMasterRevision = 0;
     let ownedScaled = 0, inventoryValue = 0, pendingScaled = 0, pendingUnknownCount = 0, monthCloseCount = 0, approvalCount = 0;
     function remember(key, row) {
@@ -112,6 +112,7 @@ module.exports = function versionBackup({ LEDGER_COLLECTIONS, cmp, digest, sha, 
           if (collection === 'erpSupplierPayments') {
             checks.supplierPayments ||= {count:0,digest:digest([])};
             remember('supplierPayments',row);
+            if(top)suppliers.push({partnerId:data.partnerId,currency:data.currency,delta:(data.openingMinor||0)-data.paidMinor});
           }
           if (collection === 'erpInventory') {
             remember('inventory', row);
@@ -149,11 +150,24 @@ module.exports = function versionBackup({ LEDGER_COLLECTIONS, cmp, digest, sha, 
     const report = summarize([...salesEvents(movements), ...paymentEvents(receipts)], '0001-01-01', '9999-12-31')
       .map(row => [row.partnerId, row.currency, row.balance]).sort((a, b) => cmp(a[0], b[0]) || cmp(a[1], b[1]));
     checks.receivables = { count: report.length, digest: digest(report) };
+    const payableBalances=new Map(),payableMoney=new Map(),creditMoney=new Map();
+    function adjust(id,currency,delta){
+      const key=JSON.stringify([id||'',currency]);
+      payableBalances.set(key,add(payableBalances.get(key)||0,delta));
+    }
+    for(const r of require('./erp-dashboard-service').purchaseEvents(movements))adjust(r.partnerId,r.currency,r.gross);
+    for(const r of suppliers)adjust(r.partnerId,r.currency,r.delta);
+    for(const [key,balance] of payableBalances){
+      const currency=JSON.parse(key)[1],target=balance<0?creditMoney:payableMoney;
+      target.set(currency,add(target.get(currency)||0,Math.abs(balance)));
+    }
+    const totals=map=>[...map].sort((a,b)=>cmp(a[0],b[0])).map(([currency,amountMinor])=>({currency,amountMinor}));
     const money = new Map();
     for (const [, currency, balance] of report) money.set(currency, add(money.get(currency) || 0, balance));
     await checkFence(companyRef, sourceVersion, sourceRevision);
     if (digest(await presentCollections(sourceRoot)) !== digest(names)) changed();
     return { documentCount, fingerprint, maxMasterRevision, metrics: { inventoryQuantity: ownedScaled / 10000, inventoryValue,
+      payableTotals:totals(payableMoney),supplierCreditTotals:totals(creditMoney),
       receivableTotals: [...money].sort((a,b) => cmp(a[0],b[0])).map(([currency, amountMinor]) => ({currency,amountMinor})),
       bundleCount: checks.bundles.count, pendingQuantity: pendingScaled / 10000, pendingUnknownCount, monthCloseCount, approvalCount },
       reconciliation: { verified: true, documentCount, checks } };

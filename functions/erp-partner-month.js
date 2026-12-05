@@ -8,7 +8,7 @@ const {supplierPayments,names} = require('./erp-supplier-payments');
 const labels = { PURCHASE:'매입', SALE:'매출', PURCHASE_RETURN:'매입반품', SALES_RETURN:'판매반품',
   RECEIPT:'수금', REFUND:'환불', OPENING_RECEIVABLE:'기초미수 이관' };
 const values = ['opening','imported','purchases','sales','receipts','outstanding','refund','openingPayable','paid','payable','supplierCredit'];
-const headings = ['미수 이월','기초미수 이관','매입','매출','순수금','미수잔액','반환 예정','매입 이월','순지급','미지급잔액','환급 예정'];
+const headings = ['미수 이월','기초미수 이관','매입','매출','순수금','미수잔액','반환 예정','매입 이월·기초','순지급','미지급잔액','환급 예정'];
 const money = (value, currency) => value / 10 ** digits(currency);
 
 // Keep signed minor units until rendering. Allocations redistribute receipts, never add cash.
@@ -21,17 +21,18 @@ function aggregate(data, from, asOf) {
     const currencies = partners.get(id);
     const { currency, gross, receipt = 0 } = event;
     if (!currencies.has(currency)) currencies.set(currency, {
-      currency, openingPayable:0, paid:0, supplierEntries:[], opening:0, imported:0, purchases:0, sales:0, receipts:0, entries:[]
+      currency, openingPayable:0, importedPayable:0, paid:0, supplierEntries:[], opening:0, imported:0, purchases:0, sales:0, receipts:0, entries:[]
     });
     const row = currencies.get(currency);
     if (purchase) {
-      const paid=event.paidMinor || 0;
-      if (event.date<from) row.openingPayable=M.signed(row.openingPayable+gross-paid);
+      const paid=event.paidMinor || 0, opening=event.openingMinor || 0;
+      if (event.date<from) row.openingPayable=M.signed(row.openingPayable+opening+gross-paid);
       else {
+        row.importedPayable=M.signed(row.importedPayable+opening);
         row.purchases=M.signed(row.purchases+gross);
         row.paid=M.signed(row.paid+paid);
-        row.supplierEntries.push({id:event.id,date:event.date,kind:paid?names[event.type]:event.kind==='CANCEL'?'매입 취소':labels[event.kind],
-          document:event.documentNo || '',supply:event.supply || 0,tax:event.tax || 0,gross,paid});
+        row.supplierEntries.push({id:event.id,date:event.date,kind:opening?(opening>0?'기초 미지급 이관':'기초 이관 취소'):paid?names[event.type]:event.kind==='CANCEL'?'매입 취소':labels[event.kind],
+          document:event.documentNo || '',supply:event.supply || 0,tax:event.tax || 0,gross,paid,opening});
       }
       return;
     }
@@ -58,7 +59,7 @@ function aggregate(data, from, asOf) {
     if (!rows.length) continue;
     for (const row of rows) {
       row.supplierEntries.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
-      const payable=M.signed(row.openingPayable+row.purchases-row.paid);
+      const payable=M.signed(row.openingPayable+row.importedPayable+row.purchases-row.paid);
       row.payable=Math.max(0,payable);
       row.supplierCredit=Math.max(0,-payable);
       row.entries.sort((a,b)=>a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
@@ -120,11 +121,11 @@ function statement(info,items,sourceSnapshot,generatedAt) {
   for (const row of items) {
     let payable=row.openingPayable;
     for (const e of row.supplierEntries) {
-      payable=M.signed(payable+e.gross-e.paid);
-      supplierDetail.push([e.date,e.kind,e.document,row.currency,...[e.supply,e.tax,e.gross,e.paid,payable].map(v=>money(v,row.currency))]);
+      payable=M.signed(payable+e.opening+e.gross-e.paid);
+      supplierDetail.push([e.date,e.kind,e.document,row.currency,...[e.supply,e.tax,e.opening,e.gross,e.paid,payable].map(v=>money(v,row.currency))]);
     }
     let balance = row.opening;
-    const trades=[...row.entries,...row.supplierEntries.filter(e=>!e.paid).map(e=>({...e,purchases:e.gross,sales:0,imported:0,receipts:0}))];
+    const trades=[...row.entries,...row.supplierEntries.filter(e=>!e.paid && !e.opening).map(e=>({...e,purchases:e.gross,sales:0,imported:0,receipts:0}))];
     trades.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));
     for (const e of trades) {
       balance = M.signed(balance + e.imported + e.sales - e.receipts);
@@ -135,15 +136,15 @@ function statement(info,items,sourceSnapshot,generatedAt) {
     name:'ERP_월정산_'+info.month+'_'+info.partnerName.replace(/[^가-힣a-zA-Z0-9_-]/gu,'_').slice(0,40)+'_'+M.hash(info.partnerId).slice(0,8),
     notes:['거래처 코드 '+info.code,'매입·매출은 부가세 포함이며 반품·취소는 처리일에 반영합니다. 순수금은 환불과 수금 취소를 반영한 금액입니다.',
       '전월 이월 + 기초미수 이관 + 매출 − 순수금 = 순잔액입니다. 매입은 상계하지 않습니다. 음수 잔액은 반환 예정으로 표시합니다.',
-      '매입 이월 + 매입 − 순지급 = 매입 잔액입니다. 음수는 거래처에서 받을 환급 예정액입니다. 등록한 지급·환급만 반영합니다.'],
+      '전월 매입 이월 + 기초 미지급 이관 + 매입 − 순지급 = 매입 잔액입니다. 음수는 거래처에서 받을 환급 예정액입니다. 등록한 지급·환급만 반영합니다.'],
     sections:[
       {name:'월간 정산',columns:[col('통화'),...nums(headings)],note:'통화별로 구분합니다.',
-        rows:items.map(r=>[r.currency,...values.map(k=>money(r[k],r.currency))])},
+        rows:items.map(r=>[r.currency,...values.map(k=>money(k==='openingPayable'?M.signed(r.openingPayable+r.importedPayable):r[k],r.currency))])},
       {name:'거래 상세',columns:[col('거래일',1.45),col('구분',1.35),col('거래번호',2),col('통화',.85),
         ...nums(['공급가액','부가세','매입','매출','기초이관','순수금','미수 순잔액'])],rows:detail,
         note:'매입은 참고용이며 지급 내역은 매입 지급 상세에서 확인합니다. 통화별 거래일 순입니다. 같은 날의 중간 잔액은 표시 순서 기준입니다. 수금 참조와 내부 메모는 제외합니다.'},
       {name:'매입 지급 상세',columns:[col('거래일',1.45),col('구분',1.6),col('거래번호',2),col('통화',.85),
-        ...nums(['공급가액','부가세','매입','순지급','매입 잔액'])],rows:supplierDetail,
+        ...nums(['공급가액','부가세','기초 미지급','매입','순지급','매입 잔액'])],rows:supplierDetail,
         note:'지급은 양수, 환급 수령은 음수입니다. 취소는 원거래의 반대 금액입니다. 내부 메모는 제외합니다.'}
     ]};
 }

@@ -17,7 +17,7 @@ function differences(change){
     values.push({label,before:show(before),after:show(after)});
   }
   // Monetary minor units are converted per currency; never add different currencies.
-  for(const [key,label] of [['amountMinor','수금·반환액'],['paidMinor','매입 순지급 증감']]){
+  for(const [key,label] of [['amountMinor','수금·반환액'],['paidMinor','매입 순지급 증감'],['openingMinor','기초 미지급 증감']]){
     const before=atPath(change.before,key),after=atPath(change.after,key);
     if(before==null&&after==null||before===after)continue;
     const show=(v,r)=>{const currency=r?.currency||r?.input?.currency||'KRW';return v==null?'—':`${scalar(v/(['KRW','JPY'].includes(currency)?1:100))} ${currency}`;};
@@ -69,7 +69,7 @@ function projectReview(records){
       const values=differences(change);
       if(!values.length)continue;
       event.changeCount++;
-      if(event.changes.length<40)event.changes.push({label:(collection==='erpSupplierPayments'?row.partnerName+' · '+({PAY:'매입 지급',RETURN:'환급 수령',CANCEL:'지급·환급 취소'}[row.type]||'지급'):null)||row.name||itemNames.get(row.itemId)||row.code||row.documentNo||row.number||row.input?.sourceDocumentNo||({erpInventory:'창고 재고',erpIssuedDocuments:'거래서류',erpReceipts:'수금·반환',erpSettlements:'수금 배분·기일'}[collection])||'관리 변경',warehouseName:row.warehouseName||warehouseNames.get(row.warehouseId)||'',currency:row.currency||row.input?.currency||'',values});
+      if(event.changes.length<40)event.changes.push({label:(collection==='erpSupplierPayments'?row.partnerName+' · '+({OPENING:'기초 미지급 이관',PAY:'매입 지급',RETURN:'환급 수령',CANCEL:'지급·환급 취소'}[row.type]||'지급'):null)||row.name||itemNames.get(row.itemId)||row.code||row.documentNo||row.number||row.input?.sourceDocumentNo||({erpInventory:'창고 재고',erpIssuedDocuments:'거래서류',erpReceipts:'수금·반환',erpSettlements:'수금 배분·기일'}[collection])||'관리 변경',warehouseName:row.warehouseName||warehouseNames.get(row.warehouseId)||'',currency:row.currency||row.input?.currency||'',values});
     }
   }
   return [...groups.values()].map(({parts,...e})=>{

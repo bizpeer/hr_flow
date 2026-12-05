@@ -59,13 +59,13 @@ export interface RecoveryJob {id:string;companyId:string;status:'PENDING'|'COMMI
 export interface ShipmentDetail {companyId:string;asOf:string;document:ShipmentDocument & {supplyMinor:number;taxMinor:number};rows:ShipmentLine[];events:ReceivableEvent[];originalAmounts:{salesKRW:number;costKRW:number};receipts:SettlementReport['receipts'];allocations:SettlementReport['allocations'];unallocated:number;partnerBalance:number;suggestedDate:string;recovery:RecoveryState}
 export interface PartnerMonthRow {
   partnerId:string; partnerName:string; code:string; currency:string; snapshot:string; count:number;
-  openingPayable:number; paid:number; payable:number; supplierCredit:number; opening:number; imported:number; purchases:number; sales:number; receipts:number; outstanding:number; refund:number;
+  importedPayable:number; openingPayable:number; paid:number; payable:number; supplierCredit:number; opening:number; imported:number; purchases:number; sales:number; receipts:number; outstanding:number; refund:number;
 }
 export interface PartnerMonth {companyId:string; month:string; from:string; asOf:string; rows:PartnerMonthRow[]}
-export interface SupplierPayment {id:string;date:string;type:'PAY'|'RETURN'|'CANCEL';paidMinor:number;method:string;notes:string;sourceId:string}
-export interface SupplierRow {partnerId:string;partnerName:string;code:string;currency:string;purchases:number;paid:number;balance:number;snapshot:string;history:SupplierPayment[]}
-export interface SupplierReport {companyId:string;asOf:string;rows:SupplierRow[]}
-export type SupplierInput=Pick<SupplierPayment,'date'|'type'|'notes'> & {partnerId:string;currency:string;amount?:string;method?:string;sourceId?:string};
+export interface SupplierPayment {id:string;date:string;type:'PAY'|'RETURN'|'CANCEL'|'OPENING';openingMinor:number;documentNo:string;paidMinor:number;method:string;notes:string;sourceId:string}
+export interface SupplierRow {partnerId:string;partnerName:string;code:string;currency:string;opening:number;purchases:number;paid:number;balance:number;snapshot:string;history:SupplierPayment[]}
+export interface SupplierReport {companyId:string;asOf:string;rows:SupplierRow[];partnersForOpening:{id:string;name:string;code:string;snapshot:string}[]}
+export type SupplierInput=Pick<SupplierPayment,'date'|'type'|'notes'> & {partnerId:string;currency:string;amount?:string;method?:string;sourceId?:string;confirmed?:boolean};
 export const erpFinance = {
   suppliers:(companyId:string)=>call<SupplierReport>('manageErpFinance',companyId,'supplierReport'),
   postSupplier:(companyId:string,id:string,snapshot:string,input:SupplierInput)=>call<{companyId:string;id:string;idempotent:boolean}>('manageErpFinance',companyId,'supplierPost',{id,snapshot,input}),

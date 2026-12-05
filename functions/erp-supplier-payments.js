@@ -6,7 +6,7 @@ const { purchaseEvents } = require('./erp-dashboard-service');
 
 const collection = 'erpSupplierPayments';
 const methods = ['BANK','CASH','CARD','OTHER'];
-const names = { PAY:'매입대금 지급', RETURN:'매입 환급 수령', CANCEL:'지급·환급 취소' };
+const names = { OPENING:'기초 미지급금', PAY:'매입대금 지급', RETURN:'매입 환급 수령', CANCEL:'지급·환급 취소' };
 
 async function read(tx,parent,name) {
   const snap = await tx.get(parent.collection(name).limit(20001));
@@ -22,7 +22,7 @@ function summarize(purchases,payments,asOf) {
   const rows = new Map();
   function group(e) {
     const key = JSON.stringify([e.partnerId || '',e.currency]);
-    if (!rows.has(key)) rows.set(key,{partnerId:e.partnerId || '',currency:e.currency,purchases:0,paid:0,history:[],daily:new Map()});
+    if (!rows.has(key)) rows.set(key,{partnerId:e.partnerId || '',currency:e.currency,opening:0,purchases:0,paid:0,history:[],daily:new Map()});
     return rows.get(key);
   }
   for (const e of purchases) if (e.date<=asOf) {
@@ -32,12 +32,13 @@ function summarize(purchases,payments,asOf) {
   }
   for (const e of payments) if (e.date<=asOf) {
     const r=group(e);
+    r.opening=M.signed(r.opening+(e.openingMinor||0));
     r.paid=M.signed(r.paid+e.paidMinor);
-    r.daily.set(e.date,M.signed((r.daily.get(e.date)||0)-e.paidMinor));
-    r.history.push({id:e.id,type:e.type,date:e.date,paidMinor:e.paidMinor,method:e.method,notes:e.notes,sourceId:e.sourceId});
+    r.daily.set(e.date,M.signed((r.daily.get(e.date)||0)+(e.openingMinor||0)-e.paidMinor));
+    r.history.push({id:e.id,type:e.type,date:e.date,paidMinor:e.paidMinor,openingMinor:e.openingMinor||0,documentNo:e.documentNo||'',method:e.method,notes:e.notes,sourceId:e.sourceId||''});
   }
   for (const r of rows.values()) {
-    r.balance=M.signed(r.purchases-r.paid);
+    r.balance=M.signed(r.opening+r.purchases-r.paid);
     r.history.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));
     r.daily=[...r.daily].sort(([a],[b])=>a.localeCompare(b));
   }
@@ -45,11 +46,17 @@ function summarize(purchases,payments,asOf) {
 }
 
 function normalize(raw,today) {
-  const v=M.exactObject(raw,['partnerId','currency','date','type','amount','method','notes','sourceId']);
+  const v=M.exactObject(raw,['partnerId','currency','date','type','amount','method','notes','sourceId','confirmed']);
   const input={partnerId:master.identifier(v.partnerId),currency:v.currency,date:M.date(v.date),type:v.type,
     notes:M.text(v.notes,'지급 메모',300,v.type==='CANCEL')};
-  if (input.date>today || !currencies.includes(v.currency) || !['PAY','RETURN','CANCEL'].includes(v.type))
+  if (input.date>today || !currencies.includes(v.currency) || !['PAY','RETURN','CANCEL','OPENING'].includes(v.type))
     fail('invalid-argument','처리일은 오늘까지입니다. 통화와 처리 구분도 확인해 주세요.');
+  if (v.type==='OPENING') {
+    if(v.confirmed!==true || !['number','string'].includes(typeof v.amount))fail('invalid-argument','기존 장부에 없는 기초 미지급금인지 확인해 주세요.');
+    const amount=minor(v.amount,v.currency);
+    if(!amount)fail('invalid-argument','기초 미지급금은 0보다 커야 합니다.');
+    return {...input,amount};
+  }
   if (v.type==='CANCEL') return {...input,sourceId:master.identifier(v.sourceId)};
   if (!methods.includes(v.method) || !['number','string'].includes(typeof v.amount)) fail('invalid-argument','지급 방법과 금액을 확인해 주세요.');
   const amount=minor(v.amount,v.currency);
@@ -58,11 +65,17 @@ function normalize(raw,today) {
 }
 
 function effect(row,input) {
+  if(input.type==='OPENING'){
+    const openings=row.history.filter(e=>e.openingMinor);
+    if(row.opening!==0 || openings.some(e=>e.date>input.date))
+      fail('failed-precondition','이 거래처와 통화에 이미 기초 미지급금이 있습니다. 잘못 이관했다면 취소 후 같은 날 또는 이후 날짜로 다시 등록하세요.');
+    return {openingMinor:input.amount,paidMinor:0,method:'OTHER',sourceId:''};
+  }
   if (input.type==='CANCEL') {
     const src=row.history.find(e=>e.id===input.sourceId);
     if (!src || src.type==='CANCEL' || src.date>input.date || row.history.some(e=>e.sourceId===src.id))
       fail('failed-precondition','취소 가능한 원거래와 취소일을 확인해 주세요.');
-    return {paidMinor:-src.paidMinor,method:src.method,sourceId:src.id};
+    return {openingMinor:-src.openingMinor,paidMinor:-src.paidMinor,method:src.method,sourceId:src.id};
   }
   // A backdated payment must fit the balance on its date and leave later payments covered.
   // A later purchase return may legitimately create supplier credit.
@@ -101,16 +114,23 @@ async function handle({db,now,context},request,input,parent) {
     }
     const [movements,payments,partners]=await Promise.all([
       read(tx,parent,'erpMovements'),supplierPayments(tx,parent),
-      tx.get(parent.collection('erpPartners').select('companyId','name','code'))
+      tx.get(parent.collection('erpPartners').select('companyId','name','code','active'))
     ]);
     const byId=new Map(partners.docs.map(doc=>{master.verifyTenant(doc.data(),companyId);return [doc.id,doc.data()];}));
     const rows=[];
-    for (const row of summarize(purchaseEvents(movements),payments,today)) {
+    const openingKey=(id,p)=>M.hash([companyId,id,p,'OPENING']);
+    const groups=summarize(purchaseEvents(movements),payments,today);
+    if(write && entry.type==='OPENING' && !groups.some(r=>r.partnerId===entry.partnerId && r.currency===entry.currency))
+      groups.push({partnerId:entry.partnerId,currency:entry.currency,opening:0,history:[]});
+    for (const row of groups) {
       const partner=byId.get(row.partnerId);
       const snapshot=partner ? M.hash([companyId,today,partner,row]) : '';
       if (write) {
         if (entry.partnerId!==row.partnerId || entry.currency!==row.currency) continue;
-        if (!partner || snapshot!==input.snapshot) break;
+        if (!partner) break;
+        if(entry.type==='OPENING'){
+          if(!partner.active || openingKey(row.partnerId,partner)!==input.snapshot)break;
+        }else if(snapshot!==input.snapshot)break;
         if (payments.length>=20000) fail('resource-exhausted','지급 원장 한도에 도달했습니다.');
         const delta=effect(row,entry),at=now().toISOString();
         tx.create(ref,{companyId,partnerId:entry.partnerId,partnerName:partner.name,currency:entry.currency,
@@ -123,8 +143,11 @@ async function handle({db,now,context},request,input,parent) {
     }
     if (write) fail('failed-precondition','매입·지급 내역이나 거래처가 변경되었습니다. 다시 조회해 주세요.');
     rows.sort((a,b)=>a.currency.localeCompare(b.currency)||Math.max(0,b.balance)-Math.max(0,a.balance)||a.partnerName.localeCompare(b.partnerName,'ko'));
-    if (Buffer.byteLength(JSON.stringify(rows))>5e6) fail('resource-exhausted','지급 조회 한도를 초과했습니다. 원장 분할이 필요합니다.');
-    return {companyId,asOf:today,rows};
+
+    const partnersForOpening=[...byId].filter(([,p])=>p.active).map(([id,p])=>({id,name:p.name,code:p.code,snapshot:openingKey(id,p)}))
+      .sort((a,b)=>a.name.localeCompare(b.name,'ko'));
+    if(Buffer.byteLength(JSON.stringify({rows,partnersForOpening}))>5e6)fail('resource-exhausted','지급 조회 한도를 초과했습니다.');
+    return {companyId,asOf:today,rows,partnersForOpening};
   });
 }
 module.exports={handle,supplierPayments,names};

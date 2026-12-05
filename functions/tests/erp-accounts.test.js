@@ -488,6 +488,44 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     d=await q('2026-11');assert.equal(d.partialMonth,false);assert.equal(d.asOf,'2026-11-30');assert.equal(d.currencies.find(r=>r.currency==='KRW').outstanding,440);assert.equal((await q('2026-12')).currencies.find(r=>r.currency==='KRW').outstanding,0);
     assert.equal((await dashboard('2026-10')).inventoryValue,1000);
   });
+  await t.test('paid inbound posts one gross payment, credit remains open and retries do not duplicate it',async()=>{
+    await reset();
+    const paid={status:'PAID',method:'CARD',confirmed:true};
+    await reject(movementPreview('입고',[line()],{purchasePayment:{...paid,confirmed:false}}),'invalid-argument');
+    const job=await movementPreview('입고',[line('PART','1','100'),line('PART2','1','200')],{purchasePayment:paid});
+    assert.equal(job.preview.purchasePayment.amountMinor,330);
+    assert.equal((await records('erpSupplierPayments')).length,0);
+    await commitMovement(job);await commitMovement(job);
+    const history=await records('erpSupplierPayments');
+    assert.equal(history.length,1);assert.equal(history[0].paidMinor,330);assert.equal(history[0].method,'CARD');
+    const r=(await finance(req({action:'supplierReport'}))).rows[0];
+    assert.deepEqual([r.purchases,r.paid,r.balance],[1430,330,1100]);
+    assert.equal((await records('erpReceipts')).length,0);
+    await post('입고',[line('PART','1','2.50')],{currency:'USD',exchangeRate:'1300',purchasePayment:paid});
+    const usd=(await finance(req({action:'supplierReport'}))).rows.find(r=>r.currency==='USD');
+    assert.deepEqual([usd.purchases,usd.paid,usd.balance],[275,275,0]);
+  });
+  await t.test('opening payable adds no purchases or payments, blocks duplicates, carries, reverses and supports settlement',async()=>{
+    await reset(false);
+    const list=()=>finance(req({action:'supplierReport'}));
+    const partner=(await list()).partnersForOpening.find(p=>p.id==='buyer');
+    const input={action:'supplierPost',id:'opening',snapshot:partner.snapshot,input:{partnerId:'buyer',type:'OPENING',currency:'KRW',date:'2026-11-01',amount:'1000',confirmed:true}};
+    await reject(finance(req({...input,input:{...input.input,confirmed:false}})),'invalid-argument');
+    await finance(req(input));await finance(req(input));await reject(finance(req({...input,id:'duplicate'})));
+    const r=(await list()).rows[0];assert.deepEqual([r.opening,r.purchases,r.paid,r.balance],[1000,0,0,1000]);
+    assert.equal((await records('erpMovements')).length,0);
+    const month=async()=> (await finance(req({action:'partnerMonth',month:'2026-11'}))).rows[0];
+    const m=await month();assert.deepEqual([m.importedPayable,m.purchases,m.payable,m.sales],[1000,0,1000,0]);
+    const out=await finance(req({action:'partnerMonthExport',month:'2026-11',partnerId:'buyer',snapshot:m.snapshot,format:'DATA'}));
+    assert.deepEqual(out.sections[2].rows[0].slice(-4),[1000,0,0,1000]);
+    const next=createErpFinanceService({db,now:()=>new Date('2026-12-01T00:00:00Z')});
+    assert.equal((await next(req({action:'partnerMonth',month:'2026-12'}))).rows[0].openingPayable,1000);
+    await finance(req({...input,id:'reverse',snapshot:r.snapshot,input:{...input.input,type:'CANCEL',sourceId:'opening',notes:'정정'}}));
+    assert.equal((await list()).rows[0].balance,0);
+    await finance(req({...input,id:'replacement'}));
+    await finance(req({...input,id:'pay',snapshot:(await list()).rows[0].snapshot,input:{...input.input,type:'PAY',method:'BANK',amount:'400'}}));
+    assert.equal((await month()).payable,600);
+  });
   await t.test('supplier payments are atomic, independent of collections, and reconcile across closing dates',async()=>{
     await reset();
     const report=async()=> (await finance(req({action:'supplierReport'}))).rows[0];

@@ -193,3 +193,44 @@ test('versioned bootstrap keeps the active ledger, requires fresh repair consent
     inventoryValue: totals.inventoryValue,
   }));
 });
+
+test('downloadable integrated template stages opening payables once and excludes them from purchases',async t=>{
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST||'',/^(localhost|127[.]0[.]0[.]1):[0-9]+$/);
+  const {bootstrapTemplate,parseBootstrapFile}=require('../erp-bootstrap-service');
+  const {createErpFinanceService}=require('../erp-finance-service');
+  const zip=await require('jszip').loadAsync(await bootstrapTemplate());
+  const path=n=>'xl/worksheets/sheet'+n+'.xml';
+  const guide=await zip.file(path(1)).async('string');
+  zip.file(path(1),guide.replace(/(<c r="B5"[^>]*><is><t[^>]*>)(<\/t>)/,'$1'+COMPANY_NAME+'$2')
+    .replace(/(<c r="B6"[^>]*><is><t[^>]*>)(<\/t>)/,(_,a,b)=>a+'2026-11-01'+b));
+  async function append(n,index,values){
+    const xml=await zip.file(path(n)).async('string');
+    const cells=values.map((v,i)=>'<c r="'+String.fromCharCode(65+i)+index+'" t="inlineStr"><is><t>'+v+'</t></is></c>').join('');
+    zip.file(path(n),xml.replace('</sheetData>','<row r="'+index+'">'+cells+'</row></sheetData>'));
+  }
+  await append(2,10,opening({8:'WH-HQ',9:'본사창고'}).map(v=>v??''));
+  await append(3,2,[1,'SUP','공급사','매입처','KR']);
+  const payable=[1,'2026-11-01','SUP','공급사','USD','12.34','AP1'];
+  await append(4,2,payable);
+  const file=async()=>({name:'opening.xlsx',mimeType:'',base64:await zip.generateAsync({type:'base64'})});
+  const source=await file();
+  const parsed=await parseBootstrapFile(source);
+  assert.equal(parsed.payables[0].amountMinor,1234);
+  await append(4,3,payable);
+  await assert.rejects(parseBootstrapFile(await file()),e=>e.code==='invalid-argument');
+  const id=randomUUID(),app=initializeApp({projectId:'demo-erp-version-load'},id);
+  t.after(()=>deleteApp(app));
+  const db=getFirestore(app),now=()=>new Date('2026-11-27T04:00:00Z');
+  await db.doc('companies/'+id).set({nameKo:COMPANY_NAME,status:'ACTIVE',accessUntil:Timestamp.fromDate(new Date('2030-01-01'))});
+  await db.doc('UserProfile/'+id).set({uid:id,companyId:id,role:'ADMIN',status:'ACTIVE'});
+  const req=data=>({auth:{uid:id,token:{auth_time:now().getTime()/1000,firebase:{sign_in_provider:'password'}}},data:{companyId:id,...data}});
+  const service=createErpBootstrapService({db,now});
+  const job=(await service(req({action:'preview',id:'opening',source}))).bootstrap;
+  assert.equal(job.stage.status,'VERIFIED');assert.equal(job.payables[0].amountMinor,1234);
+  const commit=req({action:'commit',id:job.id,fingerprint:job.fingerprint,confirmPhrase:CONFIRM_PHRASE});
+  let result;do{result=await service(commit);}while(result.pending&&!result.stageMismatch);
+  assert.equal(result.bootstrap.status,'COMMITTED');
+  const finance=createErpFinanceService({db,now});
+  const r=(await finance(req({action:'supplierReport'}))).rows[0];
+  assert.deepEqual([r.opening,r.balance,r.paid,r.purchases],[1234,1234,0,0]);
+});

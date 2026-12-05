@@ -7,7 +7,7 @@ const { erpMaster: master } = require('./erp-service');
 
 // Adapt typed form values to the existing row validator, without creating or storing a workbook.
 function manualInput(input) {
-  exactObject(input, ['direction','date','warehouseId','partnerId','partner','currency','exchangeRate','priceBasis','lines','allowNewItems','allowNewPartners','payment']);
+  exactObject(input, ['direction','date','warehouseId','partnerId','partner','currency','exchangeRate','priceBasis','lines','allowNewItems','allowNewPartners','payment','purchasePayment']);
   if (!['입고','출고'].includes(input.direction) || !Array.isArray(input.lines) || !input.lines.length || input.lines.length > 50) fail('invalid-argument', '입출고 구분과 1~50개 품목을 확인해 주세요.');
   atInput('date',()=>date(input.date)); atInput('warehouseId',()=>master.identifier(input.warehouseId));
   if (input.partnerId) atInput('partnerId',()=>master.identifier(input.partnerId));
@@ -15,6 +15,13 @@ function manualInput(input) {
   if (input.partnerId && input.partner) fail('invalid-argument', '기존 거래처 또는 신규 거래처 중 하나를 선택해 주세요.');
   for (const key of ['allowNewItems','allowNewPartners']) if (typeof input[key] !== 'boolean') fail('invalid-argument', '신규 등록 확인을 선택해 주세요.');
   if(input.direction==='출고'&&input.payment===undefined)fail('invalid-argument','출고 입금상태를 선택해 주세요. 이전 화면은 새로고침 후 다시 입력해 주세요.');
+  if(input.purchasePayment!==undefined){
+    const p=input.purchasePayment;
+    exactObject(p,['status','method','confirmed']);
+    if(input.direction!=='입고'||!['CREDIT','PAID'].includes(p.status))fail('invalid-argument','입고 결제방식을 확인해 주세요.');
+    if(p.status==='CREDIT')exactObject(p,['status']);
+    else if(p.confirmed!==true||!['BANK','CASH','CARD','OTHER'].includes(p.method))fail('invalid-argument','실제 전액 지급 여부와 지급 방법을 확인해 주세요.');
+  }
   if(input.payment!==undefined){
     if(input.direction!=='출고')fail('invalid-argument','입금 상태는 출고에만 입력합니다.');
     exactObject(input.payment,['status','receiptMode','confirmNew','notes']);
@@ -55,6 +62,7 @@ function parseManual(input, { basisDate, order, documentNo, companyLabel }) {
     const line = input.lines[row.rowNo-1];
     if(line.vatMode)row.vatMode=line.vatMode;
     row.fulfillment = line.fulfillment || 'DIRECT';
+    if(input.direction==='입고')row.purchaseTerms=input.purchasePayment?.status||'CREDIT';
     if(input.direction==='출고')row.paymentTerms=input.payment?.status||'UNCONFIRMED';
     if (row.fulfillment === 'BORROW') { row.custodyLotId=line.custodyLotId; row.borrowValue=decimal(line.borrowValue,0,'차용 평가금액',9e12); }
   }

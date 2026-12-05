@@ -35,6 +35,14 @@ export function ErpLedgerComparisonTable({ comparison }: {comparison: NonNullabl
   if (previous.pendingUnknownCount || incoming.pendingUnknownCount) {
     rows.push(['대기 수량 미입력 품목', previous.pendingUnknownCount ?? 0, incoming.pendingUnknownCount ?? 0, '종']);
   }
+  for(const [label,field] of [['미지급잔액','payableTotals'],['매입 환급 예정','supplierCreditTotals']] as const){
+    const old=new Map((previous[field]||[]).map(r=>[r.currency,r.amountMinor]));
+    const next=new Map((incoming[field]||[]).map(r=>[r.currency,r.amountMinor]));
+    for(const currency of new Set([...old.keys(),...next.keys()])){
+      const scale=['KRW','JPY'].includes(currency)?1:100;
+      rows.push([label,(old.get(currency)||0)/scale,(next.get(currency)||0)/scale,currency]);
+    }
+  }
   const oldBalances = new Map(previous.receivableTotals.map(row => [row.currency, row.amountMinor]));
   const newBalances = new Map(incoming.receivableTotals.map(row => [row.currency, row.amountMinor]));
   for (const currency of new Set([...oldBalances.keys(), ...newBalances.keys()])) {

@@ -29,10 +29,11 @@ const NS = {
 const EXTRA_HEADERS = {
   차용이관: ['행번호', '품목코드', '품목명', '창고코드', '창고명', '차용수량', '평가금액', '원소유거래처코드', '원소유거래처명', '판매거래처코드', '판매거래처명', '기준일', '참조번호', '비고'],
   거래처이관: ['행번호', '거래처코드', '거래처명', '거래처유형', '국가코드', '사업자등록번호', '담당자', '이메일', '연락처', '주소', '비고'],
+  기초미지급이관: ['행번호','기준일','거래처코드','거래처명','통화','미지급잔액','문서번호','비고'],
   기초미수이관: ['행번호', '기준일', '거래처코드', '거래처명', '통화', '미수잔액', '문서번호', '비고'],
 };
 
-const ALLOWED_SHEETS = ['작성안내', '이관입력', '참고데이터', '차용이관', '거래처이관', '기초미수이관'];
+const ALLOWED_SHEETS = ['작성안내', '이관입력', '참고데이터', '차용이관', '거래처이관', '기초미수이관', '기초미지급이관'];
 
 const hash = value => master.hash(JSON.stringify(value));
 const invalid = message => fail('invalid-argument', message);
@@ -148,14 +149,15 @@ function inspectBootstrapSheets(files) {
     used.add(attrs.name);
     sheets.push({ name: attrs.name, target });
   });
-  if (sheets.length < 2 || sheets.length > 6 || sheets.some(s => !ALLOWED_SHEETS.includes(s.name)) || !used.has('작성안내') || !used.has('이관입력')) {
-    invalid('통합 이관 양식의 허용 시트(작성안내·이관입력·차용이관·거래처이관·기초미수이관)만 사용해 주세요.');
+  if (sheets.length < 2 || sheets.length > ALLOWED_SHEETS.length || sheets.some(s => !ALLOWED_SHEETS.includes(s.name)) || !used.has('작성안내') || !used.has('이관입력')) {
+    invalid('통합 이관 양식의 허용 시트(작성안내·이관입력·차용이관·거래처이관·기초미수이관·기초미지급이관)만 사용해 주세요.');
   }
   const maxColBySheet = {
     작성안내: 5,
     이관입력: HEADERS.OPENING.length,
     차용이관: EXTRA_HEADERS.차용이관.length,
     거래처이관: EXTRA_HEADERS.거래처이관.length,
+    기초미지급이관: EXTRA_HEADERS.기초미지급이관.length,
     기초미수이관: EXTRA_HEADERS.기초미수이관.length,
   };
   for (const sheet of sheets) {
@@ -428,6 +430,30 @@ function parseBootstrapMatrix(workbook) {
     }
   }
 
+  const payables=[],seenPayable=new Set(),payableTotalsMap=new Map();
+  const apSheet=byName.get('기초미지급이관');
+  if(apSheet){
+    const headers=EXTRA_HEADERS.기초미지급이관;
+    if((apSheet[0]||[]).slice(0,headers.length).map(cellText).join('|')!==headers.join('|'))invalid('기초미지급이관 시트 머리글을 확인해 주세요.');
+    for(let i=1;i<apSheet.length;i++){
+      const r=apSheet[i]||[],label='기초미지급이관 '+(i+1)+'행';
+      if(!r.some(v=>cellText(v)!==''))continue;
+      if(payables.length>=MAX_ROWS)invalid('기초 미지급 이관 행 수를 초과했습니다.');
+      const date=cellDate(r[1],label+' 기준일');
+      if(date!==basisDate)invalid(label+' 기준일을 재고 기준일과 맞춰 주세요.');
+      const partner=partnerByCode.get(master.normalize(cellText(r[2])));
+      if(!partner || (cellText(r[3])&&master.normalize(cellText(r[3]))!==master.normalize(partner.name)))invalid(label+' 거래처이관 시트의 코드와 이름을 확인해 주세요.');
+      const currency=cellText(r[4]).toUpperCase()||'KRW';
+      if(!currencies.includes(currency))invalid(label+' 통화를 확인해 주세요.');
+      const amountMinor=minor(String(cellNumber(r[5])??''),currency),key=partner.id+'/'+currency;
+      if(!amountMinor||seenPayable.has(key))invalid(label+' 거래처·통화별 양수 잔액을 한 행으로 합산해 주세요.');
+      seenPayable.add(key);
+      payableTotalsMap.set(currency,M.signed((payableTotalsMap.get(currency)||0)+amountMinor));
+      payables.push({date,partnerId:partner.id,partnerCode:partner.code,partnerName:partner.name,currency,amountMinor,
+        documentNo:M.text(cellText(r[6]),label+' 문서번호',100),notes:M.text(cellText(r[7]),label+' 비고',300)});
+    }
+  }
+  const payableTotals=[...payableTotalsMap].map(([currency,amountMinor])=>({currency,amountMinor}));
   const positiveItems = items.filter(it => it.opening.quantityScaled > 0);
   function total(records, value) {
     return records.reduce((sum, row) => {
@@ -454,7 +480,7 @@ function parseBootstrapMatrix(workbook) {
     partners,
     items,
     borrowings,
-    receivables,
+    receivables,payables,
     summary: {
       warehouseCode: warehouse.code,
       warehouseName: warehouse.name,
@@ -470,10 +496,32 @@ function parseBootstrapMatrix(workbook) {
       netBookQuantity: (ownedScaled - borrowedScaled) / 10000,
       netBookValue: ownedValue - borrowedValue,
       partnerCount: partners.length,
+      payableCount:payables.length,payableTotals,
       receivableCount: receivables.length,
       receivableTotals,
     },
   };
+}
+
+async function bootstrapTemplate(){
+  const guide=[
+    ['HR Flow 기초 통합 이관','기존 장부에 미지급금만 추가하려면 미수금·수금 메뉴의 기초 미지급금 이관을 사용하세요.'],
+    ['입력 순서','아래 B5~B8을 작성한 뒤 이관입력과 필요한 추가 시트를 작성하세요. 행·시트 제목은 변경하지 마세요.'],
+    ['입력 형식','날짜는 YYYY-MM-DD, 코드는 텍스트로 입력하세요. 수식 대신 확정 값을 입력하세요.'],
+    ['주의','통합 이관은 전체 장부 교체용입니다. 대상 회사와 기준일을 확인하세요.'],
+    ['대상 회사명',''],['재고 기준일',''],['기본 창고코드','WH-HQ'],['기본 창고명','본사창고'],
+    ['이관입력','10행부터 기초재고를 입력합니다. 기초수량과 단가 또는 금액은 필수입니다.'],
+    ['거래처이관','2행부터 거래처코드, 이름, 유형(매입처·매출처·BOTH), 국가코드(KR 등)를 입력하세요.'],
+    ['기초미지급이관','재고 기준일 현재 미지급잔액(세금 포함)을 거래처·통화별 한 행으로 입력합니다. 문서번호와 비고는 선택입니다.'],
+    ['기초미수이관','받을 금액만 입력합니다. 매입대금과 상계하지 않습니다.'],
+    ['통화','KRW·JPY는 정수, USD·EUR·CNY는 소수 둘째 자리까지 입력합니다. 사용하지 않는 추가 시트는 제목만 남기세요.']
+  ];
+  const opening=[HEADERS.OPENING,['10행부터 입력하세요.'],['행번호는 1부터 입력하세요.'],['품목코드는 텍스트로 입력하세요.'],
+    ['과세구분은 과세 또는 면세입니다.'],['창고 공란은 기본 창고를 적용합니다.'],['금액입력방식은 단가 또는 금액입니다.'],['기초재고 통화는 KRW입니다.'],HEADERS.OPENING];
+  return require('./erp-finance-xlsx').buildErpWorkbook([
+    {name:'작성안내',rows:guide,widths:[26,112]},{name:'이관입력',rows:opening},
+    ...['거래처이관','기초미지급이관','기초미수이관','차용이관'].map(name=>({name,rows:[EXTRA_HEADERS[name]]}))
+  ]);
 }
 
 async function parseBootstrapFile(source) {
@@ -613,6 +661,12 @@ function openingOperations(job, parent, companyId, user, at, masterRevision) {
     });
   }
 
+  for(const ap of job.payables||[]){
+    ops.push({ref:parent.collection('erpSupplierPayments').doc('openap_'+hash([job.id,ap.partnerId,ap.currency]).slice(0,32)),
+      data:{companyId,type:'OPENING',date:ap.date,partnerId:ap.partnerId,partnerName:ap.partnerName,currency:ap.currency,
+        openingMinor:ap.amountMinor,paidMinor:0,method:'OTHER',sourceId:'',documentNo:ap.documentNo,notes:ap.notes,
+        sourceKind:'BOOTSTRAP',createdAt:at,createdBy:user.uid,committedAt:at}});
+  }
   let maxReceivableDate = null;
   for (const ar of job.receivables) {
     const arId = `openar_${hash([job.id, ar.documentNo]).slice(0, 24)}`;
@@ -704,7 +758,7 @@ function authorizeActivation(request, job, now) {
 }
 
 function incomingMetrics(summary) {
-  return { inventoryQuantity: summary.ownedQuantity, inventoryValue: summary.ownedValue, receivableTotals: summary.receivableTotals,
+  return { inventoryQuantity: summary.ownedQuantity, inventoryValue: summary.ownedValue, receivableTotals: summary.receivableTotals,payableTotals:summary.payableTotals||[],
     bundleCount: 0, pendingQuantity: 0, pendingUnknownCount: 0, monthCloseCount: 0, approvalCount: 0 };
 }
 
@@ -718,7 +772,7 @@ function expose(job) {
     source: job.source, summary: job.summary, fingerprint: job.fingerprint,
     protection: job.protection ? {...job.protection,repairChallengeIssuedAt:job.repairAuthorization?.challengeIssuedAt || null} : null,
     stage: job.stage || null, stageConflict: job.stageConflict || null, comparison: job.comparison || null,
-    backup: job.backup || null, borrowings, receivables, createdAt: job.createdAt, committedAt: job.committedAt || null };
+    backup: job.backup || null, borrowings, receivables, payables:(job.payables||[]).slice(0,80).map(({date,partnerCode,partnerName,currency,amountMinor,documentNo})=>({date,partnerCode,partnerName,currency,amountMinor,documentNo})), createdAt: job.createdAt, committedAt: job.committedAt || null };
 }
 
 function versionInfo(job, versionId) {
@@ -825,6 +879,7 @@ function createErpBootstrapService({ db, now = () => new Date() }) {
 
     if (input.action === 'preview') {
       const parsed = await parseBootstrapFile(input.source);
+      if(parsed.payables.length && parsed.basisDate>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(now()))invalid('기초 미지급금 기준일은 오늘까지 선택할 수 있습니다.');
       checkCompanyLabel(parsed.companyLabel,initial);
       function validatePrior(prior) {
         checkOwner(prior,initial);
@@ -849,7 +904,7 @@ function createErpBootstrapService({ db, now = () => new Date() }) {
       const versionId = hash(['ledger-version',companyId,id,parsed.source.sha256]);
       const prepared = {schema:3,type:'BOOTSTRAP',id,companyId,createdBy:initial.uid,status:'PREPARING',createdAt,
         companyLabel:parsed.companyLabel,basisDate:parsed.basisDate,source:parsed.source,summary:parsed.summary,
-        borrowings:parsed.borrowings.slice(0,80),receivables:parsed.receivables.slice(0,80),
+        payables:parsed.payables.slice(0,80),borrowings:parsed.borrowings.slice(0,80),receivables:parsed.receivables.slice(0,80),
         base,sourceInspection:inspection,upload:upload.manifest,stageConflict:null,
         stage:{versionId,status:'PREPARING',documentCount:upload.manifest.documentCount},
         protection:{hasExistingData:inspection.documentCount>0,existingDocumentCount:inspection.documentCount,challengeIssuedAt:createdAt},
@@ -991,4 +1046,4 @@ function createErpBootstrapService({ db, now = () => new Date() }) {
   };
 }
 
-module.exports = { createErpBootstrapService, parseBootstrapFile, CONFIRM_PHRASE, ERP_COLLECTIONS };
+module.exports = { bootstrapTemplate, createErpBootstrapService, parseBootstrapFile, CONFIRM_PHRASE, ERP_COLLECTIONS };
