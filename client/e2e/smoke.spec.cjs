@@ -744,6 +744,34 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await actor.page.screenshot({path:testInfo.outputPath('erp-dashboard-payable.png')});
   await actor.page.keyboard.press('Escape');
   await expect(payable).toBeFocused();
+
+  // Exercise large balances without changing the isolated ledger or the exported report.
+  await actor.page.route('**/manageErpFinance',async route=>{
+    if(route.request().method()!=='POST'||route.request().postDataJSON()?.data?.action!=='dashboard')return route.fallback();
+    const response=await route.fetch(),json=await response.json(),report=json.result??json.data;
+    report.inventoryValue=937905345;
+    report.currencies[0].outstanding=966379200;
+    report.currencies.push({...report.currencies[0],currency:'USD',outstanding:123456789});
+    await route.fulfill({response,json});
+  });
+  await dashboard.getByRole('button',{name:'월별 조회',exact:true}).click();
+  const cards=dashboard.locator('.erp-dashboard-kpis');
+  await expect(cards.getByText('966,379,200원',{exact:true})).toBeVisible({timeout:65000});
+  await expect(cards.getByText('1,234,567.89 USD',{exact:true})).toBeVisible();
+  await expect(cards).not.toContainText('KRW');
+  await expect(payable).toBeVisible({timeout:65000});
+  const viewport=actor.page.viewportSize();
+  for(const width of [viewport.width,1280,390,320]){
+    await actor.page.setViewportSize({width,height:viewport.height});
+    await actor.page.evaluate(()=>document.fonts.ready.then(()=>true));
+    expect(await cards.locator('.erp-dashboard-amount').evaluateAll(nodes=>nodes.every(el=>{
+      const range=document.createRange();range.selectNodeContents(el.firstChild);
+      const digits=range.getBoundingClientRect(),unit=el.lastElementChild.getBoundingClientRect();
+      return unit.left>=digits.right-1&&unit.top<digits.bottom&&el.scrollWidth<=el.clientWidth+1;
+    }))).toBe(true);
+    if(width===viewport.width)await cards.screenshot({path:testInfo.outputPath('erp-dashboard-money.png')});
+  }
+  await actor.page.setViewportSize(viewport);
   expect(await readErpInventory(fixtures.companyB)).toEqual(foreignBefore);
 });
 

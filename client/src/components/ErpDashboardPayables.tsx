@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import {DashboardAmount} from './ErpDashboardAmount';
 import {ChevronRight, X} from 'lucide-react';
 import {erpFinance, erpMoney} from '../services/erpAccountService';
 import type {ErpDashboard, PartnerMonthRow} from '../services/erpAccountService';
@@ -6,7 +7,7 @@ import {getErrorMessage} from '../utils/errors';
 import './ErpDashboardPayables.css';
 
 const amount = (value:number, currency:string) =>
-  erpMoney(value,currency) + (currency==='KRW' ? '원' : ' '+currency);
+  <DashboardAmount value={erpMoney(value,currency)} currency={currency}/>;
 
 function summarize(rows:PartnerMonthRow[]) {
   const due = rows.filter(r=>r.payable>0)
