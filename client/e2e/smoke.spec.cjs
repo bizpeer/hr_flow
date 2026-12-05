@@ -676,8 +676,10 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await expect(dashboard.getByRole('article').filter({hasText:'당월 순매출'}).getByText('1,500원',{exact:true})).toBeVisible();
   await expect(dashboard.getByRole('article').filter({hasText:'당월 순매입'}).getByText('2,000원',{exact:true})).toBeVisible();
   await expect(dashboard.getByRole('button',{name:/미지급금.*0원/})).toBeVisible({timeout:65000});
+  await expect(dashboard.locator('.erp-dashboard-asof')).toContainText('2026-11-30');
   const monthlyBook=await financeExportDownload(actor.page,dashboard.getByRole('button',{name:'월별 보고서 Excel',exact:true}),'xlsx');
-  expect(monthlyBook.find(s=>s.sheet==='월별 요약').data.find(r=>r[0]==='재고자산')[1]).toBe(2250);expect(monthlyBook.find(s=>s.sheet==='매출내역').data[1][5]).toBe(1500);
+  expect(monthlyBook.find(s=>s.sheet==='월별 요약').data.find(r=>r[0]==='재고자산')[1]).toBe(2250);
+  expect(monthlyBook.find(s=>s.sheet==='매출내역').data[1][5]).toBe(1500);
   await financeExportDownload(actor.page,dashboard.getByRole('button',{name:'월별 보고서 PDF·인쇄',exact:true}),'pdf');
   await expect(dashboard.getByText('PDF를 내려받았습니다. PDF 뷰어에서 인쇄해 주세요.',{exact:true})).toBeVisible();
   await dashboard.getByRole('heading',{name:'월별 경영 대시보드',exact:true}).scrollIntoViewIfNeeded();await actor.page.screenshot({path:testInfo.outputPath('erp-monthly-dashboard.png'),fullPage:true});

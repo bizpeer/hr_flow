@@ -2,7 +2,7 @@ import {ErpDashboardPayables} from './ErpDashboardPayables';
 import {ErpFinanceExportButtons} from './ErpFinanceExportButtons';
 import {ErpReviewInboxPanel} from './ErpReviewInboxPanel';
 import {ErpChangeReviewPanel} from './ErpChangeReviewPanel';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useState} from 'react';
 import {Boxes,TrendingUp,ShoppingCart,Wallet,RefreshCw} from 'lucide-react';
 import {erpFinance as api,erpMoney as money,erpToday} from '../services/erpAccountService';
 import type {DashboardTrade,ErpDashboard} from '../services/erpAccountService';
@@ -13,9 +13,23 @@ function Trades({title,rows,count}:{title:string;rows:DashboardTrade[];count:num
 export function ErpDashboardPanel({companyId,onFinance,onLedger,onHistory,initialUnreviewed=false,initialInbox=false}:{companyId:string;onFinance:()=>void;onLedger:()=>void;onHistory:()=>void;initialUnreviewed?:boolean;initialInbox?:boolean}){
   const [month,setMonth]=useState(()=>erpToday().slice(0,7)),[data,setData]=useState<ErpDashboard|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState('');
   const [inboxOpen,setInboxOpen]=useState(initialInbox);
-  const live=useRef(true),lock=useRef(false);
-  useEffect(()=>{live.current=true;void api.dashboard(companyId,erpToday().slice(0,7)).then(r=>{if(live.current)setData(r);}).catch(e=>{if(live.current)setError(getErrorMessage(e));}).finally(()=>{if(live.current)setBusy(false);});return()=>{live.current=false;};},[companyId]);
-  async function query(){if(busy||lock.current)return;setBusy(true);lock.current=true;setError('');try{const r=await api.dashboard(companyId,month);if(live.current)setData(r);}catch(e){if(live.current)setError(getErrorMessage(e));}finally{lock.current=false;if(live.current)setBusy(false);}}
+  const [request,setRequest]=useState(()=>({month}));
+  useEffect(()=>{
+    // A late response from an earlier month must never replace the selected report or its export.
+    let active=true;
+    void api.dashboard(companyId,request.month).then(report=>{
+      if(active)setData(report);
+    }).catch(e=>{if(active)setError(getErrorMessage(e));})
+      .finally(()=>{if(active)setBusy(false);});
+    return ()=>{active=false;};
+  },[companyId,request]);
+  function query(){
+    if(busy)return;
+    setBusy(true);
+    setData(null);
+    setError('');
+    setRequest({month});
+  }
   const scale=Math.max(1,...(data?.trend.flatMap(r=>[Math.abs(r.salesKRW),Math.abs(r.purchasesKRW)])||[]));
   return <div className="erp-dashboard" aria-busy={busy}><section className="wf-panel" aria-label="ERP 월별 대시보드"><div className="erp-dashboard-heading"><div><h2 className="wf-section-title">월별 경영 대시보드</h2><p className="wf-muted">재고자산 · 매출 · 매입 · 미지급금 · 외상매출</p></div><form className="erp-dashboard-period" onSubmit={e=>{e.preventDefault();void query();}}><label className="wf-field"><span>대시보드 조회 월</span><input className="wf-input" type="month" required min="2000-01" max={erpToday().slice(0,7)} value={month} disabled={busy} onChange={e=>{setMonth(e.target.value);setData(null);}} /></label><button className="wf-btn wf-btn-primary" disabled={busy}><RefreshCw size={16} aria-hidden="true"/>월별 조회</button></form></div>
     {data&&<><p className="erp-dashboard-asof"><strong>{data.month}</strong> · {data.from} ~ {data.asOf}{data.partialMonth?' · 당월 진행 중':' · 월말 기준'}</p>
