@@ -190,12 +190,12 @@
   white-space:nowrap; overflow-wrap:normal; font-variant-numeric:tabular-nums;
 }
 .erp-dashboard-unit { margin-inline-start:.16em; font-size:.82em; font-weight:550; }
-.erp-dashboard-kpis article>strong { font-size:clamp(22px,12cqi,30px); }
+.erp-dashboard-kpis article>strong,.erp-dashboard-kpis .erp-balance-link strong { font-size:clamp(22px,12cqi,30px); }
 .erp-dashboard-kpis .erp-dashboard-amount {
   display:inline-block; vertical-align:baseline; max-width:100%; overflow-x:auto;
   font-size:min(1em,max(14px,var(--amount-fit)));
 }
-.erp-dashboard-kpis article>strong .erp-dashboard-amount { display:block; }
+.erp-dashboard-kpis article>strong .erp-dashboard-amount,.erp-dashboard-kpis .erp-balance-link strong .erp-dashboard-amount { display:block; }
 .erp-dashboard-notes strong { display:inline-block; margin-inline-end:.4em; }
 .erp-dashboard .ap-row dl { grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr)); }
 .erp-dashboard .ap-row b,.erp-dashboard .ap-total b { min-width:0; max-width:100%; }

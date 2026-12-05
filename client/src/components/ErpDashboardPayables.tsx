@@ -1,3 +1,5 @@
+import {Link} from 'react-router-dom';
+import {erpPath} from '../utils/erpNavigation';
 import {useEffect, useRef, useState} from 'react';
 import {DashboardAmount} from './ErpDashboardAmount';
 import {ChevronRight, X} from 'lucide-react';
@@ -46,12 +48,17 @@ export function ErpDashboardPayables({dashboard}:{dashboard:ErpDashboard}) {
   const query=search.trim().toLowerCase();
   const matches=due.filter(r=>(r.partnerName+' '+r.code).toLowerCase().includes(query));
   return <>
-    <button type="button" className="ap-kpi ap-open" aria-haspopup="dialog"
-      onClick={()=>{setSearch('');dialog.current?.showModal();}}>
-      <span className="ap-heading">미지급금 <span>{count}곳 · 상세 <ChevronRight size={16} aria-hidden="true"/></span></span>
-      {totals.map(([c,n])=><b key={c}>{amount(n,c)}</b>)}
+    <div className="ap-kpi">
+      <div className="ap-heading">미지급금
+        <button type="button" className="ap-detail" aria-haspopup="dialog"
+          onClick={()=>{setSearch('');dialog.current?.showModal();}}>{count}곳 · 상세</button>
+      </div>
+      <Link className="erp-balance-link ap-open" to={erpPath('suppliers')} title="오늘 기준 매입대금·미지급금 관리">
+        {totals.map(([c,n])=><b key={c}>{amount(n,c)}</b>)}
+        <span className="erp-balance-action">미지급금 관리 <ChevronRight size={16} aria-hidden="true"/></span>
+      </Link>
       <span className="ap-note">기준일 누적 · 부가세 포함</span>
-    </button>
+    </div>
     <dialog className="ap-dialog" ref={dialog} aria-labelledby="ap-title">
       <div className="ap-header">
         <h3 id="ap-title">거래처별 미지급금</h3>

@@ -676,7 +676,7 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await expect(dashboard.getByRole('article').filter({hasText:'재고자산'}).getByText('2,250원',{exact:true})).toBeVisible({timeout:65000});
   await expect(dashboard.getByRole('article').filter({hasText:'당월 순매출'}).getByText('1,500원',{exact:true})).toBeVisible();
   await expect(dashboard.getByRole('article').filter({hasText:'당월 순매입'}).getByText('2,000원',{exact:true})).toBeVisible();
-  await expect(dashboard.getByRole('button',{name:/미지급금.*0원/})).toBeVisible({timeout:65000});
+  await expect(dashboard.getByRole('link',{name:/0원.*미지급금 관리/})).toBeVisible({timeout:65000});
   await expect(dashboard.locator('.erp-dashboard-asof')).toContainText('2026-11-30');
   const monthlyBook=await financeExportDownload(actor.page,dashboard.getByRole('button',{name:'월별 보고서 Excel',exact:true}),'xlsx');
   expect(monthlyBook.find(s=>s.sheet==='월별 요약').data.find(r=>r[0]==='재고자산')[1]).toBe(2250);
@@ -750,7 +750,8 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await actor.page.getByRole('button',{name:'ERP 월별 대시보드',exact:true}).click();
   await dashboard.getByLabel('대시보드 조회 월').fill('2026-11');
   await dashboard.getByRole('button',{name:'월별 조회',exact:true}).click();
-  const payable=dashboard.getByRole('button',{name:/미지급금.*1,500원/});
+  const payable=dashboard.getByRole('button',{name:/곳 · 상세/});
+  await expect(dashboard.getByRole('link',{name:/1,500원.*미지급금 관리/})).toBeVisible({timeout:65000});
   await payable.click({timeout:65000});
   const detail=actor.page.getByRole('dialog',{name:'거래처별 미지급금'});
   await expect(detail).toContainText('직접 거래처');
@@ -791,7 +792,13 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
     if(width===viewport.width)await cards.screenshot({path:testInfo.outputPath('erp-dashboard-money.png')});
   }
   await actor.page.setViewportSize(viewport);
-  await openErp(actor.page,'매입대금·미지급금');
+  await cards.getByRole('link',{name:/미수금 관리/}).getByText('966,379,200원',{exact:true}).click();
+  await expect(actor.page).toHaveURL(/menu=receivables&view=finance/);
+  await expect(actor.page.getByRole('heading',{name:'입금내역',exact:true})).toBeVisible({timeout:65000});
+  await actor.page.goBack();
+  await expect(dashboard.getByLabel('대시보드 조회 월')).toHaveValue('2026-11',{timeout:65000});
+  await cards.getByRole('link',{name:/미지급금 관리/}).getByText('1,500원',{exact:true}).click({timeout:65000});
+  await expect(actor.page).toHaveURL(/menu=inbound&view=suppliers/);
   await suppliers.getByRole('button',{name:'지급 등록',exact:true}).click({timeout:65000});
   await suppliers.getByRole('button',{name:'잔액 전액 입력'}).click();
   await suppliers.getByRole('button',{name:'지급 확인',exact:true}).click();

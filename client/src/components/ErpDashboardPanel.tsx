@@ -1,10 +1,12 @@
+import { Link, useSearchParams } from 'react-router-dom';
+import { erpPath } from '../utils/erpNavigation';
 import {DashboardAmount,DashboardUnit} from './ErpDashboardAmount';
 import {ErpDashboardPayables} from './ErpDashboardPayables';
 import {ErpFinanceExportButtons} from './ErpFinanceExportButtons';
 import {ErpReviewInboxPanel} from './ErpReviewInboxPanel';
 import {ErpChangeReviewPanel} from './ErpChangeReviewPanel';
 import {useEffect,useState} from 'react';
-import {Boxes,TrendingUp,ShoppingCart,Wallet,RefreshCw} from 'lucide-react';
+import {Boxes,TrendingUp,ShoppingCart,Wallet,RefreshCw,ChevronRight} from 'lucide-react';
 import {erpFinance as api,erpMoney as money,erpToday} from '../services/erpAccountService';
 import type {DashboardTrade,ErpDashboard} from '../services/erpAccountService';
 import {getErrorMessage} from '../utils/errors';
@@ -12,7 +14,11 @@ const number=(value:number)=>value.toLocaleString('ko-KR',{maximumFractionDigits
 const kinds:Record<string,string>={SALE:'출고',PURCHASE:'입고',SALES_RETURN:'판매반품',PURCHASE_RETURN:'매입반품',CANCEL:'취소',OPENING_RECEIVABLE:'기초미수 이관'};
 function Trades({title,rows,count}:{title:string;rows:DashboardTrade[];count:number}){return <section className="wf-panel"><h3 className="wf-section-title">{title}</h3><p className="wf-muted">총 {count}건 · 최근 최대 100건 · 취소·반품은 적용일에 차감합니다.</p><div className="erp-table-scroll" tabIndex={0} aria-label={`${title} 표 가로 스크롤`}><table className="erp-table erp-dashboard-table"><caption>{title} 상세</caption><thead><tr><th>일자·문서</th><th>거래회사</th><th>유형</th><th>공급가액</th><th>부가세</th><th>합계</th><th>원화 공급가액</th></tr></thead><tbody>{rows.map(r=><tr key={r.id}><td>{r.date}<small className="erp-cell-note">{r.documentNo}</small></td><td>{r.partnerName}</td><td>{kinds[r.kind]||r.kind}</td>{(['supply','tax','gross'] as const).map(k=><td className="erp-number" key={k}><DashboardAmount value={money(r[k],r.currency)} currency={r.currency}/></td>)}<td className="erp-number">{number(r.amountKRW)}원</td></tr>)}</tbody></table></div>{!rows.length&&<p>해당 월의 내역이 없습니다.</p>}</section>;}
 export function ErpDashboardPanel({companyId,onFinance,onLedger,onHistory,initialUnreviewed=false,initialInbox=false}:{companyId:string;onFinance:()=>void;onLedger:()=>void;onHistory:()=>void;initialUnreviewed?:boolean;initialInbox?:boolean}){
-  const [month,setMonth]=useState(()=>erpToday().slice(0,7)),[data,setData]=useState<ErpDashboard|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState('');
+  const [params,setParams]=useSearchParams();
+  const [month,setMonth]=useState(()=>{
+    const current=erpToday().slice(0,7), saved=params.get('month')||'';
+    return /^20\d{2}-(0[1-9]|1[0-2])$/.test(saved)&&saved<=current?saved:current;
+  }),[data,setData]=useState<ErpDashboard|null>(null),[busy,setBusy]=useState(true),[error,setError]=useState('');
   const [inboxOpen,setInboxOpen]=useState(initialInbox);
   const [request,setRequest]=useState(()=>({month}));
   useEffect(()=>{
@@ -26,6 +32,11 @@ export function ErpDashboardPanel({companyId,onFinance,onLedger,onHistory,initia
   },[companyId,request]);
   function query(){
     if(busy)return;
+    // ErpWorkspace reloads on navigation. Keep the reviewed month when returning from either ledger.
+    if(month!==request.month){
+      const next=new URLSearchParams(params);next.set('month',month);
+      setParams(next,{replace:true});return;
+    }
     setBusy(true);
     setData(null);
     setError('');
@@ -34,7 +45,15 @@ export function ErpDashboardPanel({companyId,onFinance,onLedger,onHistory,initia
   const scale=Math.max(1,...(data?.trend.flatMap(r=>[Math.abs(r.salesKRW),Math.abs(r.purchasesKRW)])||[]));
   return <div className="erp-dashboard" aria-busy={busy}><section className="wf-panel" aria-label="ERP 월별 대시보드"><div className="erp-dashboard-heading"><div><h2 className="wf-section-title">월별 경영 대시보드</h2><p className="wf-muted">재고자산 · 매출 · 매입 · 미지급금 · 외상매출</p></div><form className="erp-dashboard-period" onSubmit={e=>{e.preventDefault();void query();}}><label className="wf-field"><span>대시보드 조회 월</span><input className="wf-input" type="month" required min="2000-01" max={erpToday().slice(0,7)} value={month} disabled={busy} onChange={e=>{setMonth(e.target.value);setData(null);}} /></label><button className="wf-btn wf-btn-primary" disabled={busy}><RefreshCw size={16} aria-hidden="true"/>월별 조회</button></form></div>
     {data&&<><p className="erp-dashboard-asof"><strong>{data.month}</strong> · {data.from} ~ {data.asOf}{data.partialMonth?' · 당월 진행 중':' · 월말 기준'}</p>
-    <div className="erp-dashboard-kpis"><article><span><Boxes size={19} aria-hidden="true"/>재고자산</span><strong><DashboardAmount value={number(data.inventoryValue)}/></strong><p>{data.asOf} 기준 확정 장부금액</p></article><article><span><TrendingUp size={19} aria-hidden="true"/>당월 순매출</span><strong><DashboardAmount value={number(data.salesKRW)}/></strong><p>부가세 제외 · 거래 당시 환율</p></article><article><span><ShoppingCart size={19} aria-hidden="true"/>당월 순매입</span><strong><DashboardAmount value={number(data.purchasesKRW)}/></strong><p>부가세 제외 · 원매입 반품금액 차감</p><ErpDashboardPayables dashboard={data}/></article><article><span><Wallet size={19} aria-hidden="true"/>외상매출 잔액</span>{(data.currencies.length?data.currencies:[{currency:'KRW',outstanding:0}]).map(c=><strong key={c.currency}><DashboardAmount value={money(c.outstanding,c.currency)} currency={c.currency}/></strong>)}<p>기준일 미수잔액 · 부가세 포함</p></article></div>
+    <div className="erp-dashboard-kpis"><article><span><Boxes size={19} aria-hidden="true"/>재고자산</span><strong><DashboardAmount value={number(data.inventoryValue)}/></strong><p>{data.asOf} 기준 확정 장부금액</p></article><article><span><TrendingUp size={19} aria-hidden="true"/>당월 순매출</span><strong><DashboardAmount value={number(data.salesKRW)}/></strong><p>부가세 제외 · 거래 당시 환율</p></article><article><span><ShoppingCart size={19} aria-hidden="true"/>당월 순매입</span><strong><DashboardAmount value={number(data.purchasesKRW)}/></strong><p>부가세 제외 · 원매입 반품금액 차감</p><ErpDashboardPayables dashboard={data}/></article><article>
+      <span><Wallet size={19} aria-hidden="true"/>미수금 (외상매출 잔액)</span>
+      <Link className="erp-balance-link" to={erpPath('finance')} title="오늘 기준 미수금·수금 관리">
+        {(data.currencies.length?data.currencies:[{currency:'KRW',outstanding:0}]).map(c=>
+          <strong key={c.currency}><DashboardAmount value={money(c.outstanding,c.currency)} currency={c.currency}/></strong>)}
+        <span className="erp-balance-action">미수금 관리 <ChevronRight size={16} aria-hidden="true"/></span>
+      </Link>
+      <p>기준일 미수잔액 · 부가세 포함</p>
+    </article></div>
     <div className="erp-dashboard-notes"><p>당월 매출액 (부가세 포함) {data.currencies.map(c=><strong key={c.currency}><DashboardAmount value={money(c.salesGross,c.currency)} currency={c.currency}/></strong>)}</p><p>매출총이익 (부가세 제외) <strong>{number(data.marginKRW)}원</strong> · 공급가액 순매출 − 출고원가</p><p>원가 미확정 대기 <strong>{data.pendingCount}개 품목</strong> · 재고자산에 미포함</p></div>
     {!data.basisDate&&<p className="erp-notice">기초재고 또는 첫 입고를 확정하면 재고자산을 집계합니다.</p>}
     <ErpFinanceExportButtons label="월별 보고서" disabled={busy} request={{companyId,kind:'DASHBOARD',month:data.month,snapshot:data.snapshot}} /><div className="erp-actions"><button className="wf-btn" onClick={onLedger}>입출고 원장 자세히</button><button className="wf-btn" onClick={onFinance}>외상매출·입금 관리</button></div></>}
