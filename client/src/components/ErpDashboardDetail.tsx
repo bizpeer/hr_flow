@@ -37,7 +37,7 @@ export function ErpDashboardDetail({data,kind,back}:{data:ErpDashboard;kind:Deta
   return <section className="wf-panel erp-month-detail" aria-label={title+' 상세'}>
     <div className="erp-dashboard-heading">
       <h2 className="wf-section-title" ref={heading} tabIndex={-1}>{data.month} {title} 상세</h2>
-      <Link className="wf-btn" to={back} replace><ArrowLeft size={16} aria-hidden="true"/>월별 대시보드로 돌아가기</Link>
+      <Link className="wf-btn wf-btn-primary erp-dashboard-back" to={back} replace><ArrowLeft size={16} aria-hidden="true"/>월별 대시보드로 돌아가기</Link>
     </div>
     <p>{assets?data.asOf+' 기준':data.from+' ~ '+data.asOf} · {assets?'고객 소유 보관품과 원가 미확정 수량 제외':'부가세 제외 · 거래 당시 환율 적용 · 반품 및 취소 반영'}</p>
     <p className="erp-detail-total">전체 {title} <strong><DashboardAmount value={format(detailTotal(data,kind))}/></strong></p>

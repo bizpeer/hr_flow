@@ -177,7 +177,7 @@ async function login(actor, account, { denied = false, passwordRequired = false,
 }
 
 async function openErp(page,label){
-  const groups={'문서 정산':'판매·출고','매입대금·미지급금':'입고','거래처 월간 정산':'대시보드','품목·재고현황':'품목·재고','입출고 총괄·원장':'품목·재고','창고 이동':'품목·재고','보관·차용':'품목·재고','Excel 업로드':'입고','기초재고 원가 확정':'입고','출고등록':'판매·출고','출고 문서 관리':'판매·출고','거래서류 발행':'판매·출고','미수금·수금':'미수금·수금'};
+  const groups={'문서별 배분·환불':'미수금·수금','매입대금·미지급금':'입고','거래처 월간 정산':'대시보드','품목·재고현황':'품목·재고','입출고 총괄·원장':'품목·재고','창고 이동':'품목·재고','보관·차용':'품목·재고','Excel 업로드':'입고','기초재고 원가 확정':'입고','출고등록':'판매·출고','출고 문서 관리':'판매·출고','거래서류 발행':'판매·출고','미수금·수금':'미수금·수금'};
   const group=groups[label];
   const main=group?page.getByRole('navigation',{name:'ERP 주 메뉴',exact:true}).getByRole('button',{name:group,exact:true}):page.getByRole('button',{name:'관리자 관리',exact:true});
   if(await main.getAttribute('aria-current')!=='page')await main.click();
@@ -667,7 +667,7 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   expect((await readErpInventory(fixtures.companyA)).balances).toEqual([{ quantity: 15, value: 2250 }]);
   await preview.getByRole('button', { name: '이 출고로 거래명세표 작성', exact: true }).click();
   await expect(actor.page.getByRole('heading', { name: '거래명세표 · 초안', exact: true })).toBeVisible({ timeout: 65000 });
-  await expect(actor.page.getByLabel('확정 출고 문서번호 *', { exact: true })).toHaveValue(/^MAN-/);
+  await expect(actor.page.getByLabel('확정 출고 문서번호 *', { exact: true })).toHaveValue('직접 거래처-20261103-01');
   await actor.page.screenshot({ path: testInfo.outputPath('erp-manual-statement.png'), fullPage: true });
   const paid=(await call('manageErpFinance',{action:'settlementReport',to:'2026-11-12'})).documents[0];expect(paid).toMatchObject({paymentTerms:'PAID',paymentStatus:'PAID',allocated:1650,balance:0});
   await actor.page.getByRole('button',{name:'ERP 월별 대시보드',exact:true}).click();
@@ -1141,7 +1141,7 @@ test('ERP unified collections reuse one deposit across partner and shipment scre
     const p=await call('manageErpImport',{action:'preview',id:randomUUID(),type,source:await erpWorkbook(type,rows),options:{allowNewItems:true,allowNewPartners:true}});expect(p.import.preview.canCommit).toBe(true);await call('manageErpImport',{action:'commit',id:p.import.id,fingerprint:p.import.preview.fingerprint});
   }
   const inventory=await readErpInventory(fixtures.companyA);
-  await page.goto('/#/erp?menu=stock&view=items');await openErp(page,'문서 정산');
+  await page.goto('/#/erp?menu=stock&view=items');await openErp(page,'문서별 배분·환불');
   await page.getByRole('button',{name:'수금 등록·기존 수금 재사용'}).click();
   const form=page.getByRole('region',{name:'통합 수금 등록',exact:true});
   await form.getByLabel('수금 거래처',{exact:true}).selectOption({index:1});
@@ -1195,6 +1195,8 @@ test('ERP shipment workspace lets ERP manager collect, retry committed returns a
   try {
   await page.goto('/#/erp?menu=stock&view=items');await openErp(page, '출고 문서 관리');
   const lookup=page.getByRole('region',{name:'출고 문서 조회',exact:true});await lookup.getByLabel('출고 시작일',{exact:true}).fill('2026-11-01');await lookup.getByLabel('출고 종료일',{exact:true}).fill('2026-11-30');await lookup.getByRole('button',{name:'출고 문서 조회',exact:true}).click();
+  const statementLink=page.getByRole('link',{name:/WORKSPACE-001/});
+  await expect(statementLink).toHaveAttribute('href',/view=documents&source=WORKSPACE-001/);
   await page.getByRole('button',{name:'WORKSPACE-001 상세 보기',exact:true}).click();
   const detail=page.getByRole('region',{name:'선택 출고 문서',exact:true});await expect(detail.getByText('공급가액 1,500 + 부가세 150',{exact:true})).toBeVisible({timeout:65000});
   const receipt=page.getByRole('region',{name:'통합 수금 등록',exact:true});
@@ -1276,7 +1278,7 @@ test('ERP bundles, receivables and borrowed customer goods connect through deskt
   // A report from before collection must not clear a later terms preview.
   let releaseOldSettlement,holdInitialReports=true;const heldReports=[],oldSettlement=new Promise(resolve=>{releaseOldSettlement=resolve;});
   await page.route('**/manageErpFinance',async route=>{const action=route.request().postDataJSON()?.data?.action;if(action==='commit')holdInitialReports=false;if(action==='settlementReport'&&holdInitialReports){const work=(async()=>{const response=await route.fetch();await oldSettlement;await route.fulfill({response});})();heldReports.push(work);await work;}else await route.fallback();});
-  await openErp(page,'문서 정산');
+  await openErp(page,'문서별 배분·환불');
   await expect.poll(()=>heldReports.length,{timeout:65000}).toBeGreaterThan(0);
   holdInitialReports=false;
   await page.getByRole('button',{name:'수금 등록·기존 수금 재사용'}).click();const collection=page.getByRole('region',{name:'통합 수금 등록',exact:true});await collection.getByLabel('수금 거래처',{exact:true}).selectOption('buyer');
@@ -1339,7 +1341,8 @@ test('ERP bundles, receivables and borrowed customer goods connect through deskt
   await custody.getByRole('checkbox', {name: '소유 거래처·수량·재고 변동을 확인했습니다.', exact: true}).check(); await custody.getByRole('button', {name: '보관 처리 확정', exact: true}).click(); await expect(custody.getByText('보관 원장 반영 완료', {exact: true})).toBeVisible({timeout: 65000});
   expect((await readErpInventory(fixtures.companyA)).balances).toEqual(expect.arrayContaining([{quantity:5,value:500},{quantity:8,value:400}]));
   const ar = await call('manageErpFinance', {action: 'report', from: '2026-01-01', to: '2026-12-31'}); expect(ar.rows[0].balance).toBe(1240);
-  await openErp(page,'문서 정산');
+  await openErp(page,'문서별 배분·환불');
+  await page.getByText('거래처 미수명세서 출력·과거 입금상태 조회',{exact:true}).click();
   const manual=page.getByRole('region',{name:'수동 외상매출 관리',exact:true}),table=manual.getByRole('table',{name:'출고 문서 입금상태',exact:true});
   await table.getByRole('row').filter({hasText:saleNumber}).getByRole('button',{name:'입금완료 처리',exact:true}).click();
   await collection.getByLabel('원장 반영일 *',{exact:true}).fill('2026-11-12');await collection.getByLabel('실제 입금일 *',{exact:true}).fill('2026-11-12');await collection.getByLabel('새 입금액 *',{exact:true}).fill('800');await collection.getByLabel('입금 확인 메모 *',{exact:true}).fill('자체 입금 확인 후 잔액 완료');
@@ -1526,7 +1529,7 @@ test('ERP period reports, returns, count/value adjustments and immutable cancell
   expect(await readErpInventory(fixtures.companyB)).toEqual(foreignBefore);
 });
 
-test('ERP trade documents issue three PDFs with the registered seal and immutable revisions without changing stock', async ({ browser }, testInfo) => {
+test('ERP trade documents issue statement PDFs with the registered seal and immutable revisions without changing stock', async ({ browser }, testInfo) => {
   test.setTimeout(420000);
   await clearErpFixture(fixtures.companyA);
   const foreignBefore = await readErpInventory(fixtures.companyB), owner = await actorFor(browser, testInfo);
@@ -1549,9 +1552,8 @@ test('ERP trade documents issue three PDFs with the registered seal and immutabl
   await owner.page.goto('/#/erp?menu=stock&view=items'); await openErp(owner.page, '거래서류 발행');
   await expect(owner.page.locator('.erp-documents')).toHaveAttribute('aria-busy', 'false', { timeout: 65000 });
   await owner.page.locator('.erp-print-profile summary').click();
-  await owner.page.getByLabel('영문 회사명', { exact: true }).fill('PDF Sample Company');
-  await owner.page.getByLabel('영문 회사 주소', { exact: true }).fill('10 Sample Road, Seoul, Korea');
-  await owner.page.getByLabel('영문 대표자', { exact: true }).fill('Sample Kim');
+  await owner.page.getByLabel('입금은행명',{exact:true}).fill('검증은행');
+  await owner.page.getByLabel('계좌번호',{exact:true}).fill('001-234-567');
   await owner.page.getByLabel('공급자 사업자등록번호', { exact: true }).fill('000-00-00000');
   await owner.page.getByRole('button', { name: '출력 설정 저장', exact: true }).click();
   await expect(owner.page.getByRole('status').filter({ hasText: '공급자 출력 설정을 저장했습니다.' })).toBeVisible({ timeout: 65000 });
@@ -1571,53 +1573,38 @@ test('ERP trade documents issue three PDFs with the registered seal and immutabl
     await owner.page.getByRole('checkbox', { name: '거래처·금액·등록 인감을 확인했습니다.', exact: true }).check(); await issue.click();
     await expect(owner.page.getByRole('status').filter({ hasText: '발행이 완료되었습니다.' })).toBeVisible({ timeout: 65000 });
   }
-  await owner.page.getByRole('button', { name: '영문 Proforma Invoice 작성', exact: true }).click();
-  await owner.page.getByRole('combobox', { name: '거래처 *', exact: true }).selectOption({ index: 1 });
-  await owner.page.getByLabel('Buyer name (영문) *', { exact: true }).fill('Sample Buyer Ltd.');
-  await owner.page.getByLabel('Buyer address (영문) *', { exact: true }).fill('20 Buyer Road, London');
-  await owner.page.getByRole('button', { name: '견적 품목 추가', exact: true }).click();
-  await owner.page.getByRole('combobox', { name: '품목 선택 *', exact: true }).selectOption({ index: 1 });
-  await owner.page.getByLabel('영문 품목명 *', { exact: true }).fill('Sample monitor');
-  await owner.page.getByLabel('수량 *', { exact: true }).fill('2'); await owner.page.getByLabel('단가 *', { exact: true }).fill('100');
-  await owner.page.getByRole('button', { name: '초안 저장·금액 확인', exact: true }).click();
-  await expect(owner.page.getByRole('heading', { name: '발행 내용 확인', exact: true })).toBeVisible({ timeout: 65000 });
-  await downloadPdf('초안 PDF 미리보기', 'erp-proforma-draft.pdf');
-  await owner.page.getByRole('checkbox', { name: '거래처·금액·등록 인감을 확인했습니다.', exact: true }).check(); await owner.page.getByRole('button', { name: '발행 확정', exact: true }).click();
-  await expect(owner.page.locator('.erp-documents')).toHaveAttribute('aria-busy', 'false', { timeout: 65000 });
-  const initialIssue = (await docs('list')).documents.find(doc => doc.kind === 'PROFORMA');
-  if (initialIssue && !initialIssue.pdfReady) {
-    const retry = await probe(owner, `http://${HOSTS.functions}/${PROJECT_ID}/us-central1/manageErpDocuments`, { method: 'POST', body: { data: { companyId: fixtures.companyA, action: 'pdf', id: initialIssue.id } } });
-    const error = JSON.parse(Buffer.from(retry.bytes).toString('utf8')).error;
-    expect(retry.status, `Synthetic PDF creation: ${error?.status || ''} ${error?.message || ''}`).toBe(200);
-  }
-  await expect(owner.page.getByRole('status').filter({ hasText: '발행이 완료되었습니다.' })).toBeVisible({ timeout: 65000 });
-  const proformaBytes = await downloadPdf('발행 PDF 내려받기', 'erp-proforma.pdf');
-  const proforma = (await docs('list')).documents.find(doc => doc.kind === 'PROFORMA'); expect(proforma.totalMinor).toBe(220);
-  let invoice, invoiceBytes;
-  for (const [kind, label, amount] of [['INVOICE', '한글 Invoice', '1,650'], ['STATEMENT', '거래명세표', '1,650']]) {
-    await owner.page.getByRole('button', { name: `${label} 작성`, exact: true }).click();
-    await owner.page.getByLabel('확정 출고 문서번호 *', { exact: true }).fill('OUT-001');
-    await owner.page.getByRole('button', { name: '출고 불러오기', exact: true }).click();
-    await expect(owner.page.getByText(/발행 가능 5 EA/)).toBeVisible({ timeout: 65000 });
-    await confirm(amount); const bytes = await downloadPdf('발행 PDF 내려받기', `erp-${kind.toLowerCase()}.pdf`);
-    if (kind === 'INVOICE') { invoice = (await docs('list')).documents.find(doc => doc.kind === kind); invoiceBytes = bytes; }
-    else expect(/\/Count 2\b/.test(bytes.toString('latin1'))).toBe(true);
-  }
+  await expect(owner.page.getByRole('button',{name:/Invoice 작성/})).toHaveCount(0);
+  await openErp(owner.page,'출고 문서 관리');
+  const lookup=owner.page.getByRole('region',{name:'출고 문서 조회'});
+  await lookup.getByLabel('출고 시작일',{exact:true}).fill('2026-01-01');
+  await lookup.getByLabel('출고 종료일',{exact:true}).fill('2026-12-31');
+  await lookup.getByRole('button',{name:'출고 문서 조회'}).click();
+  await lookup.getByRole('link',{name:/OUT-001/}).click({timeout:65000});
+  await expect(owner.page.getByLabel('확정 출고 문서번호 *',{exact:true})).toHaveValue('OUT-001',{timeout:65000});
+  await owner.page.locator('.erp-print-profile summary').click();
+  await expect(owner.page.getByLabel('계좌번호',{exact:true})).toHaveValue('001-234-567');
+  await confirm('1,650');
+  const statementBytes=await downloadPdf('발행 PDF 내려받기','erp-statement.pdf');
+  expect(/\/Count 2\b/.test(statementBytes.toString('latin1'))).toBe(true);
+  const statement=(await docs('list')).documents.find(doc=>doc.kind==='STATEMENT');
+  expect((await docs('get',{id:statement.id})).document.preview.branding.bankDetails).toBe('입금은행 검증은행\n계좌번호 001-234-567');
+  await owner.page.reload();
+  await expect(owner.page.getByRole('button',{name:'발행 PDF 내려받기'})).toBeVisible({timeout:65000});
   const setting = await erpCall('manageOfficialLetters', { action: 'bootstrap' });
   const replacementSeal = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
   await erpCall('manageOfficialLetters', { action: 'saveSettings', expectedVersion: setting.settings.version, settings: { ...template, companyName: '변경 후 회사명', sealData: replacementSeal, sealWidthMm: 20, sealHeightMm: 20 } });
-  expect(Buffer.from((await docs('pdf', { id: proforma.id })).base64, 'base64').equals(proformaBytes)).toBe(true);
-  await owner.page.getByRole('button', { name: `${invoice.number} 열기`, exact: true }).click();
-  await expect(owner.page.getByRole('heading', { name: '한글 Invoice · 발행', exact: true })).toBeVisible();
+  expect(Buffer.from((await docs('pdf', { id: statement.id })).base64, 'base64').equals(statementBytes)).toBe(true);
+  await owner.page.getByRole('button', { name: `${statement.number} 열기`, exact: true }).click();
+  await expect(owner.page.getByRole('heading', { name: '거래명세표 · 발행', exact: true })).toBeVisible();
   await owner.page.getByLabel('문서 취소 사유', { exact: true }).fill('거래 조건 정정');
   await owner.page.getByRole('checkbox', { name: '문서만 취소하고 재고는 유지함을 확인했습니다.', exact: true }).check();
   await owner.page.getByRole('button', { name: '발행 문서 취소', exact: true }).click();
-  await expect(owner.page.getByRole('heading', { name: '한글 Invoice · 취소', exact: true })).toBeVisible({ timeout: 65000 });
-  expect((await downloadPdf('취소된 원본 PDF 내려받기')).equals(invoiceBytes)).toBe(true);
+  await expect(owner.page.getByRole('heading', { name: '거래명세표 · 취소', exact: true })).toBeVisible({ timeout: 65000 });
+  expect((await downloadPdf('취소된 원본 PDF 내려받기')).equals(statementBytes)).toBe(true);
   await owner.page.getByRole('button', { name: '정정 초안 만들기', exact: true }).click();
-  await expect(owner.page.getByRole('heading', { name: '한글 Invoice · 초안', exact: true })).toBeVisible({ timeout: 65000 });
+  await expect(owner.page.getByRole('heading', { name: '거래명세표 · 초안', exact: true })).toBeVisible({ timeout: 65000 });
   await owner.page.getByLabel('문서 비고', { exact: true }).fill('거래 조건을 정정한 새 발행본'); await confirm('1,650');
-  const revised = (await docs('list')).documents.find(doc => doc.replacesId === invoice.id); expect(revised.number).not.toBe(invoice.number);
+  const revised = (await docs('list')).documents.find(doc => doc.replacesId === statement.id); expect(revised.number).not.toBe(statement.number);
   expect((await docs('get', { id: revised.id })).document.preview.branding.companyName).toBe('변경 후 회사명');
   await owner.page.getByRole('region', { name: '거래서류 목록', exact: true }).scrollIntoViewIfNeeded();
   await owner.page.screenshot({ path: testInfo.outputPath('erp-documents.png'), fullPage: true });
@@ -1625,7 +1612,7 @@ test('ERP trade documents issue three PDFs with the registered seal and immutabl
   expect(await readErpInventory(fixtures.companyA)).toEqual(stockBefore); expect(await readErpInventory(fixtures.companyB)).toEqual(foreignBefore);
   const member = await actorFor(browser, testInfo); await login(member, fixtures.accounts.memberA); await member.page.goto('/#/erp?menu=stock&view=items');
   await expect(member.page.getByRole('button', { name: '거래서류 발행', exact: true })).toHaveCount(0);
-  const denied = await probe(member, `http://${HOSTS.functions}/${PROJECT_ID}/us-central1/manageErpDocuments`, { method: 'POST', body: { data: { action: 'pdf', companyId: fixtures.companyA, id: proforma.id } } }); expect(denied.status).toBe(403);
+  const denied = await probe(member, `http://${HOSTS.functions}/${PROJECT_ID}/us-central1/manageErpDocuments`, { method: 'POST', body: { data: { action: 'pdf', companyId: fixtures.companyA, id: statement.id } } }); expect(denied.status).toBe(403);
 });
 
 test('ERP delegated approvals and immutable monthly archives work on desktop and mobile', async ({browser},testInfo)=>{

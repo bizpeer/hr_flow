@@ -19,8 +19,8 @@ export const erpTasks:Record<ErpMenu,Task[]>={
   dashboard:[{view:'today',label:'오늘 할 일',allow:all},{view:'dashboard',label:'월별 대시보드',allow:admin},{view:'monthly',label:'거래처 월간 정산',allow:admin}],
   stock:[{view:'items',label:'품목·재고현황',allow:all},report,{view:'transfer',label:'창고 이동',allow:both},{view:'custody',label:'보관·차용',allow:admin}],
   inbound:[{view:'inbound',label:'입고등록',allow:erpInbound},{view:'suppliers',label:'매입대금·미지급금',allow:admin},report,upload,{view:'opening',label:'기초재고 원가 확정',allow:admin}],
-  sales:[{view:'outbound',label:'출고등록',allow:erpOutbound},{view:'shipments',label:'출고 문서 관리',allow:admin},{view:'settlement',label:'문서 정산',allow:admin},report,{view:'documents',label:'거래서류 발행',allow:admin},upload],
-  receivables:[{view:'finance',label:'거래처 미수금·수금',allow:admin}],
+  sales:[{view:'outbound',label:'출고등록',allow:erpOutbound},{view:'shipments',label:'출고 문서 관리',allow:admin},report,{view:'documents',label:'거래서류 발행',allow:admin},upload],
+  receivables:[{view:'finance',label:'거래처 미수금·수금',allow:admin},{view:'settlement',label:'문서별 배분·환불',allow:admin}],
   admin:[{view:'warehouses',label:'창고 관리',allow:all},{view:'partners',label:'거래처 관리',allow:all},{view:'access',label:'담당자 권한',allow:admin},{view:'approvals',label:'승인 요청',allow:all},{view:'close',label:'월마감·보고서 보관',allow:admin},{view:'closing',label:'월마감 일정',allow:all},{view:'history',label:'수정·삭제 이력',allow:admin}],
 };
 export const erpDefaultView=(menu:ErpMenu,access:ErpAccess)=>erpTasks[menu]?.find(t=>t.allow(access))?.view;
@@ -32,7 +32,7 @@ export function erpRoute(search:string,access:ErpAccess){
   const params=new URLSearchParams(search),legacy=params.get('panel');
   const raw=params.get('view')||(legacy==='approvals'?'approvals':legacy==='closing'?'closing':params.has('menu')?(erpDefaultView(params.get('menu') as ErpMenu,access)||'unknown'):'today');
   const view=Object.values(erpTasks).flat().some(t=>t.view===raw)?raw as ErpView:null;
-  const rawMenu=params.get('menu'),menu=erpMenus.find(m=>m.id===rawMenu)?.id||(view?erpMenuFor(view):'stock');
+  const rawMenu=view==='settlement'&&params.get('menu')==='sales'?'receivables':params.get('menu'),menu=erpMenus.find(m=>m.id===rawMenu)?.id||(view?erpMenuFor(view):'stock');
   const task=erpTasks[menu].find(t=>t.view===view);
   return {menu,view,denied:!task?.allow(access),source:(params.get('source')||'').slice(0,120),draft:(params.get('draft')||'').slice(0,128)};
 }

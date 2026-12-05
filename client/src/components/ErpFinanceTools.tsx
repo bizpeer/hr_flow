@@ -25,7 +25,7 @@ function DocumentSettlement({companyId,onDocument}: {companyId: string;onDocumen
   async function query() {const result = await api.report(companyId, from, to, filter); if (live.current) setReport(result);}
   const done = job?.status === 'COMMITTED';
   return <div className="erp-movement" aria-busy={busy}>
-    <ErpPaymentPanel companyId={companyId} refreshKey={settlementVersion} onCollect={collect}/>
+    <details><summary>거래처 미수명세서 출력·과거 입금상태 조회</summary><ErpPaymentPanel companyId={companyId} refreshKey={settlementVersion} onCollect={collect}/></details>
     <button className="wf-btn wf-btn-primary" onClick={()=>collect({})}>수금 등록·기존 수금 재사용</button>
     {collection&&<ErpCollectionPanel key={collection.key} companyId={companyId} target={collection.target} onDocument={onDocument} onSaved={async()=>{setSettlementVersion(v=>v+1);await query();}}/>}
     <details open={legacyOpen} onToggle={e=>setLegacyOpen(e.currentTarget.open)}><summary>환불·수금 취소 관리</summary>

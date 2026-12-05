@@ -12,6 +12,33 @@ const {loadFinance,salesEvents}=require('./erp-finance-model');
 const {planPayment,flushPayment}=require('./erp-payment-service');
 const issue = (row, message, type) => ({ sheet: SHEETS[type], row, message });
 const publicSource = source => ({ kind: source.kind || 'XLSX', name: source.name, size: source.size, sha256: source.sha256 });
+// Reserve only valid manual previews. Retries reuse the job and its number.
+async function shipmentNumber(tx,parent,movement) {
+  let name=movement.partner?.name;
+  if(movement.partnerId){
+    const partner=await tx.get(parent.collection('erpPartners').doc(movement.partnerId));
+    if(!partner.exists)fail('not-found','등록된 거래처를 다시 선택해 주세요.');
+    master.verifyTenant(partner.data(),parent.id);
+    name=partner.data().name;
+  }
+  const label=typeof name==='string'?name.normalize('NFKC').trim().replace(/\s+/gu,' '):'';
+  if(!label)fail('invalid-argument','출고 거래처명을 입력해 주세요.');
+  // The document field allows 80 UTF-16 units including the date and suffix.
+  const short=label.slice(0,68).replace(/[\uD800-\uDBFF]$/u,'').trimEnd();
+  const prefix=short+'-'+movement.date.replaceAll('-','')+'-';
+  const ref=parent.collection('erpState').doc('shipment-'+hash(master.normalize(prefix)));
+  const counter=await tx.get(ref);
+  if(counter.exists)master.verifyTenant(counter.data(),parent.id);
+  const last=counter.exists?counter.data().last:0;
+  if(!Number.isInteger(last)||last<0||last>99)fail('failed-precondition','출고 문서번호 설정을 확인해 주세요.');
+  for(let next=last+1;next<=99;next++){
+    const documentNo=prefix+String(next).padStart(2,'0');
+    if(!(await tx.get(parent.collection('erpDocuments').doc(hash(master.normalize(documentNo))))).exists)
+      return {documentNo,reserve:()=>tx.set(ref,{companyId:parent.id,last:next})};
+  }
+  fail('resource-exhausted','해당 거래처와 거래일의 출고 문서번호 01~99를 모두 사용했습니다.');
+}
+
 function optionsOf(value = {}) {
   const names = ['defaultWarehouseId','warehouseByRow','partnerByRow','allowNewItems','allowNewPartners','acceptExistingItems'];
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !names.includes(key))) fail('invalid-argument', '매핑 설정을 확인해 주세요.');
@@ -405,7 +432,8 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
         if (stateDoc.exists) master.verifyTenant(state, user.companyId);
         const basisDate = state.basisDate || new Date(new Date(`${movement.date}T00:00:00Z`).getTime() - 86400000).toISOString().slice(0,10);
         const order = state.lastDate === movement.date ? state.lastOrder + 1 : 1;
-        const parsed = parseManual(movement, { basisDate, order, documentNo: `MAN-${id.length <= 76 ? id : master.hash(id)}`, companyLabel: '직접 입력' });
+        const shipment=movement.direction==='출고'?await shipmentNumber(tx,parent,movement):null;
+        const parsed = parseManual(movement, { basisDate, order, documentNo: shipment?.documentNo ?? `MAN-${id.length <= 76 ? id : master.hash(id)}`, companyLabel: '직접 입력' });
         const options = optionsOf({ defaultWarehouseId: movement.warehouseId, partnerByRow: Object.fromEntries(parsed.rows.filter(() => movement.partnerId).map(row => [row.sourceRow, movement.partnerId])), allowNewItems: movement.allowNewItems, allowNewPartners: movement.allowNewPartners });
         const job = { ...parsed, id, companyId: user.companyId, requestHash, autoPartnerCode: true, initializeEmptyLedger: !state.basisDate && movement.direction === '입고',
           purchasePayment:movement.direction==='입고'?(movement.purchasePayment||{status:'CREDIT'}):null, payment:movement.payment||null, status: 'PENDING', options, createdBy: user.uid, createdAt: now().toISOString(), source: { kind: 'MANUAL', name: `${movement.direction} 직접 등록`, size: 0, sha256: requestHash } };
@@ -413,6 +441,7 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
         await assignInboundCodes(tx, parent, job);
         job.preview = (await plan(tx, parent, job)).preview;
         if (Buffer.byteLength(JSON.stringify(job)) > 850000) fail('resource-exhausted', '입력 행을 나눠 주세요.');
+        if(shipment && job.preview.canCommit)shipment.reserve();
         tx.create(ref, job); return { import: expose(id, job) };
       });
     }

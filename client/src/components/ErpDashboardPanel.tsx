@@ -53,7 +53,7 @@ export function ErpDashboardPanel({companyId,onFinance,onLedger,onHistory,initia
   }
   if(isDetail(detail)){
     if(!data)return <section className="wf-panel">{error?<p role="alert" className="erp-error">{error}</p>:<p role="status">{month} 상세 내역을 조회하고 있습니다.</p>}
-      <Link className="wf-btn" to={detailPath()} replace>월별 대시보드로 돌아가기</Link></section>;
+      <Link className="wf-btn wf-btn-primary erp-dashboard-back" to={detailPath()} replace>월별 대시보드로 돌아가기</Link></section>;
     return <div className="erp-dashboard"><ErpDashboardDetail data={data} kind={detail} back={detailPath()}/></div>;
   }
   function amountLink(report:ErpDashboard,kind:DetailKind){
@@ -67,7 +67,7 @@ export function ErpDashboardPanel({companyId,onFinance,onLedger,onHistory,initia
     {data&&<><p className="erp-dashboard-asof"><strong>{data.month}</strong> · {data.from} ~ {data.asOf}{data.partialMonth?' · 당월 진행 중':' · 월말 기준'}</p>
     <div className="erp-dashboard-kpis"><article><span><Boxes size={19} aria-hidden="true"/>재고자산</span>{amountLink(data,'assets')}<p>{data.asOf} 기준 확정 장부금액</p></article><article><span><TrendingUp size={19} aria-hidden="true"/>당월 순매출</span>{amountLink(data,'sales')}<p>부가세 제외 · 거래 당시 환율</p></article><article><span><ShoppingCart size={19} aria-hidden="true"/>당월 순매입</span>{amountLink(data,'purchases')}<p>부가세 제외 · 원매입 반품금액 차감</p><ErpDashboardPayables dashboard={data}/></article><article>
       <span><Wallet size={19} aria-hidden="true"/>미수금 (외상매출 잔액)</span>
-      <Link className="erp-balance-link" to={erpPath('finance')} title="오늘 기준 미수금·수금 관리">
+      <Link className="erp-balance-link" to={erpPath('finance')} state={{dashboardMonth:data.month}} title="오늘 기준 미수금·수금 관리">
         {(data.currencies.length?data.currencies:[{currency:'KRW',outstanding:0}]).map(c=>
           <strong key={c.currency}><DashboardAmount value={money(c.outstanding,c.currency)} currency={c.currency}/></strong>)}
         <span className="erp-balance-action">미수금 관리 <ChevronRight size={16} aria-hidden="true"/></span>

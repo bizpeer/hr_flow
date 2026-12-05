@@ -15,6 +15,9 @@ test('five daily menus retain all existing work in permission-aware groups',()=>
 });
 test('legacy notification links, source documents and forbidden deep links retain their scope',()=>{
   assert.equal(erpRoute('?panel=approvals','BOTH').view,'approvals');assert.equal(erpRoute('?panel=closing','MANAGER').view,'closing');
+  assert.equal(erpTasks.sales.some(t=>t.view==='settlement'),false);
+  assert.equal(erpRoute('?menu=sales&view=settlement','ADMIN').menu,'receivables');
+  assert.equal(erpRoute('?menu=sales&view=settlement','OUTBOUND').denied,true);
   const path=erpPath('documents','sales','출고 & 001');assert.equal(erpRoute(path.split('?')[1],'ADMIN').source,'출고 & 001');
   for(const view of ['finance','dashboard','shipments','documents','import','opening','access','close','history']){
     assert.equal(erpRoute(erpPath(view).split('?')[1],'MANAGER').denied,false,view);

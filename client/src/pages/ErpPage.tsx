@@ -144,6 +144,7 @@ export function ErpPage() {
 }
 
 function ErpWorkspace({ companyId, companyName, canManage, access, route, initialItem }: { companyId: string; companyName: string; canManage: boolean; access: ErpAccess; route: ReturnType<typeof erpRoute>; initialItem: ErpRecord | null }) {
+  const dashboardMonth=useLocation().state?.dashboardMonth;
   const navigate = useNavigate(), canOperate = erpCanOperate(access), manager = access === 'MANAGER';
   const inbound = erpInbound(access), outbound = erpOutbound(access), view = route.view;
   const kind: ErpKind = view === 'warehouses' || view === 'partners' ? view : 'items';
@@ -218,6 +219,7 @@ function ErpWorkspace({ companyId, companyName, canManage, access, route, initia
     <header className="erp-page-head"><div><p className="erp-eyebrow">{companyName}</p><div className="erp-title-row"><h1 className="wf-title">재고관리 ERP</h1>{canManage && <button className="wf-btn erp-dashboard-toggle" aria-label="ERP 월별 대시보드" title="월별 재고·매출·미수금 대시보드" onClick={() => openView('dashboard', 'dashboard')}><ChartColumn size={21} aria-hidden="true" /></button>}</div>
       <p className="wf-muted">{erpMenus.find(m => m.id === route.menu)?.description}</p></div><span className="wf-status"><Boxes size={15} aria-hidden="true" />{erpAccessNames[access]}</span></header>
     <ErpNavigation menu={route.menu} view={view} access={access} onOpen={openView} />
+    {canManage && (view==='finance'||view==='suppliers') && typeof dashboardMonth==='string' && /^\d{4}-\d{2}$/.test(dashboardMonth) && <button className="wf-btn wf-btn-primary erp-dashboard-back" onClick={()=>navigate(erpPath('dashboard')+'&month='+dashboardMonth,{replace:true})}>← 월별 대시보드로 돌아가기</button>}
     {manager && <p className="erp-notice">ERP관리자: 입출고·거래 수정과 취소, 수금, 거래명세표 정정·발행, 승인·월마감까지 직접 처리합니다. 변경 이력과 마감 잠금은 유지됩니다.</p>}
     {notice && <p role="status" className="erp-success">{notice}</p>}
     {route.denied ? <section className="wf-panel" role="alert"><h2>이 업무에 접근할 권한이 없습니다.</h2><p>현재 ERP 담당 업무 범위에서 메뉴를 선택해 주세요. 권한 변경은 회사 ADMIN·ERP관리자에게 요청하세요.</p></section> :

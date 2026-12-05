@@ -67,7 +67,9 @@ test('ERP imports validate and atomically post to the authenticated company', as
     await t.test('manual outgoing sales and taxes are independent from inventory cost; invalid and stale jobs never post', async () => {
       await reset(); await initialized(); await commit(await manualPreview());
       const input = manual({ direction: '출고', lines: [{ ...manual().lines[0], quantity: '5', price: '330' }], priceBasis: '세금포함' });
-      const out = await manualPreview(input), concurrent = await manualPreview(input);
+      const [out,concurrent] = await Promise.all([manualPreview(input),manualPreview(input)]);
+      assert.deepEqual([out,concurrent].map(j=>j.preview.rows[0].documentNo).sort(),['합성 거래처-20261102-01','합성 거래처-20261102-02']);
+      assert.equal((await manualPreview(input,out.id)).preview.rows[0].documentNo,out.preview.rows[0].documentNo);
       assert.equal(out.preview.rows[0].supply, 1500); assert.equal(out.preview.rows[0].tax, 150); assert.equal(out.preview.rows[0].cost, 750);
       await commit(out); await reject(commit(concurrent), 'failed-precondition');
       assert.equal((await stock())[0].value, 2250); assert.equal((await stock())[0].quantity, 15);

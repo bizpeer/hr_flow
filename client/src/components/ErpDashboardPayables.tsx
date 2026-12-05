@@ -53,7 +53,7 @@ export function ErpDashboardPayables({dashboard}:{dashboard:ErpDashboard}) {
         <button type="button" className="ap-detail" aria-haspopup="dialog"
           onClick={()=>{setSearch('');dialog.current?.showModal();}}>{count}곳 · 상세</button>
       </div>
-      <Link className="erp-balance-link ap-open" to={erpPath('suppliers')} title="오늘 기준 매입대금·미지급금 관리">
+      <Link className="erp-balance-link ap-open" to={erpPath('suppliers')} state={{dashboardMonth:dashboard.month}} title="오늘 기준 매입대금·미지급금 관리">
         {totals.map(([c,n])=><b key={c}>{amount(n,c)}</b>)}
         <span className="erp-balance-action">미지급금 관리 <ChevronRight size={16} aria-hidden="true"/></span>
       </Link>

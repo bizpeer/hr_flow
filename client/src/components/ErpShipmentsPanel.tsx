@@ -1,3 +1,5 @@
+import {Link} from 'react-router-dom';
+import {erpPath} from '../utils/erpNavigation';
 import {lazy, Suspense, useEffect, useRef, useState} from 'react';
 import {erpFinance as api, erpToday, erpMoney as money} from '../services/erpAccountService';
 import type {ShipmentDetail, ShipmentFilters, ShipmentLine, ShipmentList} from '../services/erpAccountService';
@@ -30,7 +32,7 @@ export function ErpShipmentsPanel({companyId,initialDocumentNo='',onFinance}:{co
   useEffect(()=>{heading.current?.focus();},[doc?.id]);
   return <div className="erp-shipments" aria-busy={busy}>
     <section className="wf-panel" aria-label="출고 문서 조회"><div className="erp-list-head"><h2 className="wf-section-title">출고 문서 통합 관리</h2><button className="wf-btn" disabled={busy} onClick={()=>void run(refresh)}>문서·잔액 새로고침</button></div>
-      <p className="wf-muted">출고 문서를 선택해 수금·반품·거래명세표를 처리하세요. 잔액은 현재 기준이며 매출액은 부가세를 포함합니다.</p>
+      <p className="wf-muted">문서를 누르면 거래명세표가 열립니다. 수금·반품은 상세 보기에서 처리하세요. 잔액은 현재 기준이며 매출액은 부가세를 포함합니다.</p>
       <form className="erp-form-fields" onSubmit={e=>{e.preventDefault();void run(async()=>{query.current={...filters};const epoch=++listEpoch.current;const r=await api.shipments(companyId,query.current);if(live.current&&listEpoch.current===epoch){setList(r);setSelected('');}});}}>
         <label className="wf-field"><span>출고 시작일</span><input className="wf-input" type="date" required value={filters.from} onChange={e=>setFilters(v=>({...v,from:e.target.value}))}/></label>
         <label className="wf-field"><span>출고 종료일</span><input className="wf-input" type="date" required value={filters.to} onChange={e=>setFilters(v=>({...v,to:e.target.value}))}/></label>
@@ -39,7 +41,14 @@ export function ErpShipmentsPanel({companyId,initialDocumentNo='',onFinance}:{co
         <button className="wf-btn wf-btn-primary" disabled={busy}>출고 문서 조회</button>
       </form>
       <p className="wf-muted">{list?`${list.total}건 · 잔액 기준일 ${list.asOf}`:'문서를 불러오고 있습니다.'}</p>
-      <div className="erp-shipment-list">{list?.rows.map(row=><button type="button" className={`wf-btn erp-shipment-choice ${selected===row.id?'erp-selected':''}`} key={row.id} disabled={busy} aria-label={`${row.documentNo} 상세 보기`} aria-pressed={selected===row.id} onClick={()=>{setSelected(row.id);setTab('PAYMENT');}}><strong>{row.documentNo}</strong><span>{row.date} · {row.partnerName}</span><span>매출 {money(row.billed,row.currency)} · 수금 {money(row.allocated,row.currency)} · 미수 {money(Math.max(0,row.balance),row.currency)} {row.currency}</span><small>{row.recoveryCredit?'반품 정산 잔액 '+money(row.recoveryCredit,row.currency)+' '+row.currency:statuses[row.paymentStatus]||row.paymentStatus}</small></button>)}</div>
+      <div className="erp-shipment-list">{list?.rows.map(row=><article className="erp-shipment-card" key={row.id}>
+        <Link className="erp-statement-link" to={erpPath('documents','sales',row.documentNo)}>
+          <strong>{row.documentNo}</strong><span>{row.date} · {row.partnerName}</span>
+          <span>매출 {money(row.billed,row.currency)} · 수금 {money(row.allocated,row.currency)} · 미수 {money(Math.max(0,row.balance),row.currency)} {row.currency==='KRW'?'원':row.currency}</span>
+          <small>{row.recoveryCredit?'반품 정산 잔액 '+money(row.recoveryCredit,row.currency)+' '+row.currency:statuses[row.paymentStatus]||row.paymentStatus}</small>
+          <b>거래명세표 발행·출력 →</b>
+        </Link>
+        <button type="button" className="wf-btn erp-shipment-choice" disabled={busy} aria-label={row.documentNo+' 상세 보기'} aria-pressed={selected===row.id} onClick={()=>{setSelected(row.id);setTab('PAYMENT');}}>상세 보기 · 수금·반품</button></article>)}</div>
       {list&&!list.rows.length&&<p>조회 조건에 맞는 출고 문서가 없습니다.</p>}
       {list?.nextOffset!=null&&<button className="wf-btn" disabled={busy} onClick={()=>void run(async()=>{const r=await api.shipments(companyId,query.current,list.nextOffset!,list.snapshot);if(live.current)setList({...r,rows:[...list.rows,...r.rows]});})}>출고 문서 더 보기</button>}
     </section>
