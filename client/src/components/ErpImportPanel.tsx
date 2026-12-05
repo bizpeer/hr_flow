@@ -508,6 +508,9 @@ export function ErpImportPanel({ companyId, onInventory }: { companyId: string; 
                 )}
               </div>
 
+              {type === 'MOVEMENTS' && (
+                <p className="erp-form-wide">신규 입고 품목은 코드를 비우면 자동 배정됩니다. 한 파일에서 코드가 비어 있고 품목명·규격·단위·과세구분이 같으면 한 품목으로 등록됩니다. 기존 품목과 출고 행에는 등록된 코드를 입력하세요.</p>
+              )}
               <label className="erp-active-field erp-form-wide">
                 <input type="checkbox" checked={options.allowNewItems} onChange={e => update({ allowNewItems: e.target.checked })} />
                 신규 품목 자동 등록 동의 (기본단가 0원 등록, 파일 단가는 재고원장에 보존)

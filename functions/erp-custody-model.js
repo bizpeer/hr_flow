@@ -26,7 +26,7 @@ function custodyContext(tx, parent, job) {
     if (await read('erpCustodyLots',id,true)) fail('already-exists','보관 원장이 이미 있습니다.');
     put('erpCustodyLots',id,{itemId:item.id,code:item.code,name:item.name,unit:item.unit,warehouseId:warehouse.id,warehouseName:warehouse.name,
       ownerPartnerId:partner.id,ownerName:partner.name,availableQuantityScaled:row.quantityScaled,borrowedQuantityScaled:0,deliveredQuantityScaled:0,
-      sourceMovementId:row.id || '',date:row.date,reference:row.documentNo || '',notes:row.notes || '',createdBy:job.createdBy,createdAt:job.createdAt});
+      sourceMovementId:row.id || '',date:row.date,reference:row.documentNo || '',notes:row.notes || '',createdBy:job.createdBy,createdAt:job.createdAt},row.date);
   }
   async function borrow(id,lotId,row,item,warehouse,partner,cost) {
     const lot = await read('erpCustodyLots',lotId); validate(lot);
@@ -34,11 +34,11 @@ function custodyContext(tx, parent, job) {
     if (lot.itemId!==item.id || lot.warehouseId!==warehouse.id || lot.ownerPartnerId===partner.id) fail('invalid-argument','같은 품목·창고의 다른 거래처 소유 보관품을 선택해 주세요.');
     if (lot.availableQuantityScaled<row.quantityScaled) fail('failed-precondition','빌릴 수 있는 보관 수량이 부족합니다.');
     if (await read('erpBorrowings',id,true)) fail('already-exists','차용 원장이 이미 있습니다.');
-    lot.availableQuantityScaled-=row.quantityScaled; lot.borrowedQuantityScaled+=row.quantityScaled; put('erpCustodyLots',lotId,lot);
+    lot.availableQuantityScaled-=row.quantityScaled; lot.borrowedQuantityScaled+=row.quantityScaled; put('erpCustodyLots',lotId,lot,row.date);
     put('erpBorrowings',id,{lotId,itemId:item.id,code:item.code,name:item.name,warehouseId:warehouse.id,warehouseName:warehouse.name,
       ownerPartnerId:lot.ownerPartnerId,ownerName:lot.ownerName,buyerPartnerId:partner.id,buyerName:partner.name,
       quantityScaled:row.quantityScaled,outstandingQuantityScaled:row.quantityScaled,evaluationValue:cost,outstandingValue:cost,
-      returnedQuantityScaled:0,repaidQuantityScaled:0,sourceMovementId:row.id,date:row.date,reference:row.documentNo,createdBy:job.createdBy,createdAt:job.createdAt});
+      returnedQuantityScaled:0,repaidQuantityScaled:0,sourceMovementId:row.id,date:row.date,reference:row.documentNo,createdBy:job.createdBy,createdAt:job.createdAt},row.date);
   }
   // A sale return removes the owner's holding or restores a borrowed holding.
   // sign=-1 re-applies it when a return is cancelled.

@@ -61,7 +61,7 @@ function parseMatrix(workbook, type, manualTotals = new Map()) {
     try {
       const opening = type === 'OPENING', start = opening ? 1 : 5;
       const row = { type, sourceRow: index + 1, rowNo: decimal(c[opening ? 0 : 4], 0, '행번호', 999999),
-        code: text(c[start], '품목코드', 60, true), name: text(c[start + 1], '품목명', 120, true),
+        code: text(c[start], '품목코드', 60, opening || String(c[2]).trim() !== '입고'), name: text(c[start + 1], '품목명', 120, true),
         specification: text(c[start + 2], '규격', 160), unit: text(c[start + 3], '단위', 20, true),
         warehouseCode: text(c[opening ? 8 : 9], '창고코드', 60), warehouseName: text(c[opening ? 9 : 10], '창고명', 120),
         quantityScaled: decimal(c[opening ? 10 : 11], 4, '수량', 1000000000000),

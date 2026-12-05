@@ -198,6 +198,19 @@ test('ERP imports validate and atomically post to the authenticated company', as
       const past = await preview('MOVEMENTS', [movement({ 3: 'PAST' })]); assert.equal(past.preview.canCommit, false);
       const openingJob = await preview('OPENING', [opening({ 1: 'NEW' })]); assert.equal(openingJob.preview.canCommit, false);
     });
+    await t.test('Excel assigns a stable shared code only to new inbound rows', async () => {
+      await reset(); await initialized();
+      const rows = [movement({ 5: '', 6: '새 상품' }), movement({ 4: 2, 5: '', 6: '새 상품' })];
+      const job = await preview('MOVEMENTS', rows, { ...opts, allowNewItems: true });
+      assert.equal(job.preview.canCommit, true, JSON.stringify(job.preview.errors));
+      const code = job.preview.rows[0].code;
+      assert.match(code, /^I-[A-F0-9]{8}$/);
+      assert.equal(job.preview.rows[1].code, code);
+      await commit(job);
+      assert.equal((await db.collection('companies/a/erpItems').where('code', '==', code).get()).size, 1);
+      const invalid = await preview('MOVEMENTS', [movement({ 2: '출고', 3: 'NO-CODE', 5: '' })]);
+      assert.equal(invalid.preview.canCommit, false);
+    });
     await t.test('explicit selection reuses a same-name partner without registration and foreign mapping is refused', async () => {
       await reset(); await initialized();
       const first = await preview('MOVEMENTS', [movement({ 18: '', 21: '' })]); await commit(first);

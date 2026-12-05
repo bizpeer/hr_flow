@@ -40,6 +40,24 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
     await checkImport(user,request.data);
     return user;
   }
+  // Persist assigned codes with the preview so retries and approval use the same identifiers.
+  async function assignInboundCodes(tx, parent, job) {
+    const reserved = new Set(job.rows.filter(row => row.code).map(row => master.normalize(row.code)));
+    const generated = new Map();
+    for (const row of job.rows) {
+      if (row.direction !== '입고' || row.code) continue;
+      const identity = JSON.stringify([row.name, row.specification || '', row.unit, row.taxType]);
+      if (!generated.has(identity)) {
+        const code = await master.itemCode(job.companyId, hash([job.id, identity]), async candidate =>
+          reserved.has(master.normalize(candidate)) ||
+          (await tx.get(parent.collection('erpKeys').doc(master.hash('items:code:' + master.normalize(candidate))))).exists);
+        reserved.add(master.normalize(code));
+        generated.set(identity, code);
+      }
+      row.code = generated.get(identity);
+    }
+  }
+
   async function plan(tx, parent, job) {
     const companyId = parent.id, options = job.options, errors = [...job.errors], warnings = [], previews = [], writes = new Map(), reads = new Map();
     const custody = custodyContext(tx,parent,job);
@@ -387,25 +405,12 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
         if (stateDoc.exists) master.verifyTenant(state, user.companyId);
         const basisDate = state.basisDate || new Date(new Date(`${movement.date}T00:00:00Z`).getTime() - 86400000).toISOString().slice(0,10);
         const order = state.lastDate === movement.date ? state.lastOrder + 1 : 1;
-        const lines=movement.lines.map(line=>({...line}));
-        if(movement.direction==='입고'&&movement.allowNewItems){
-          const reserved=new Set(lines.filter(l=>typeof l.code==='string'&&l.code.trim()).map(l=>master.normalize(l.code)));
-          const generated=new Map();
-          for(const line of lines){
-            if(line.code!==undefined&&(typeof line.code!=='string'||line.code.trim()))continue;
-            const identity=JSON.stringify([line.name,line.specification||'',line.unit,line.taxType]);
-            if(!generated.has(identity)){
-              const code=await master.itemCode(user.companyId,hash([id,identity]),async candidate=>
-                reserved.has(master.normalize(candidate))||(await tx.get(parent.collection('erpKeys').doc(master.hash('items:code:'+master.normalize(candidate))))).exists);
-              reserved.add(master.normalize(code));generated.set(identity,code);
-            }
-            line.code=generated.get(identity);
-          }
-        }
-        const parsed = parseManual({...movement,lines}, { basisDate, order, documentNo: `MAN-${id.length <= 76 ? id : master.hash(id)}`, companyLabel: '직접 입력' });
+        const parsed = parseManual(movement, { basisDate, order, documentNo: `MAN-${id.length <= 76 ? id : master.hash(id)}`, companyLabel: '직접 입력' });
         const options = optionsOf({ defaultWarehouseId: movement.warehouseId, partnerByRow: Object.fromEntries(parsed.rows.filter(() => movement.partnerId).map(row => [row.sourceRow, movement.partnerId])), allowNewItems: movement.allowNewItems, allowNewPartners: movement.allowNewPartners });
         const job = { ...parsed, id, companyId: user.companyId, requestHash, autoPartnerCode: true, initializeEmptyLedger: !state.basisDate && movement.direction === '입고',
           purchasePayment:movement.direction==='입고'?(movement.purchasePayment||{status:'CREDIT'}):null, payment:movement.payment||null, status: 'PENDING', options, createdBy: user.uid, createdAt: now().toISOString(), source: { kind: 'MANUAL', name: `${movement.direction} 직접 등록`, size: 0, sha256: requestHash } };
+
+        await assignInboundCodes(tx, parent, job);
         job.preview = (await plan(tx, parent, job)).preview;
         if (Buffer.byteLength(JSON.stringify(job)) > 850000) fail('resource-exhausted', '입력 행을 나눠 주세요.');
         tx.create(ref, job); return { import: expose(id, job) };
@@ -430,6 +435,8 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
           if (['MANUAL','PENDING_OPENING'].includes(old.source.kind) || old.source.sha256 !== job.source.sha256 || hash(old.options) !== hash(options) || old.type !== job.type) fail('already-exists', '업로드 식별값이 이미 사용 중입니다. 새로 검증해 주세요.');
           return { import: expose(id, old) };
         }
+        job.rows = data.rows.map(row => ({ ...row }));
+        await assignInboundCodes(tx, parent, job);
         job.preview = (await plan(tx, parent, job)).preview;
         if (Buffer.byteLength(JSON.stringify(job)) > 850000) fail('resource-exhausted', '검증 자료가 너무 큽니다. 입력 행을 나눠 주세요.');
         tx.create(ref, job); return { import: expose(id, job) };
