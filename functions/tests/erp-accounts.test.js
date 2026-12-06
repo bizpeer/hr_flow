@@ -540,6 +540,24 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     assert.equal((await stock(row.itemId)).quantity,3);
     assert.match((await save('items','auto',itemValues('','별도품목'))).code,/^I-/);
   });
+  await t.test('stale full delivery and repayment cannot consume more than the current balance',async()=>{
+    await reset();
+    await post('출고',[line('PART','5','100',{fulfillment:'HOLD'})],{partnerId:'owner'});
+    const [lot]=await records('erpCustodyLots');
+    await post('출고',[line('PART','2','300',{fulfillment:'BORROW',custodyLotId:lot.id,borrowValue:'200'})]);
+    const [loan]=await records('erpBorrowings');
+    const delivery={type:'DELIVER',lotId:lot.id};
+    const fullDelivery=await preview(custody,{...delivery,quantity:'3'});
+    await commit(custody,await preview(custody,{...delivery,quantity:'0.5'}));
+    await assert.rejects(commit(custody,fullDelivery),/인도 가능 수량은 2.5/);
+    const repayment={type:'REPAY',borrowingId:loan.id};
+    const fullRepayment=await preview(custody,{...repayment,quantity:'2'});
+    await commit(custody,await preview(custody,{...repayment,quantity:'1'}));
+    await assert.rejects(commit(custody,fullRepayment),/미반환 수량은 1/);
+    assert.equal((await records('erpCustodyLots'))[0].availableQuantityScaled,35000);
+    assert.equal((await records('erpBorrowings'))[0].outstandingQuantityScaled,10000);
+    assert.equal((await stock('part')).quantity,4);
+  });
   await t.test('hold, borrow, partial repayment and returns separate ownership and settle actual cost',async()=>{
     await reset();await post('출고',[line('PART','5','100',{fulfillment:'HOLD'})],{partnerId:'owner'});let lot=(await records('erpCustodyLots'))[0];assert.equal((await stock('part')).quantity,5);
     const [borrow]=await post('출고',[line('PART','3','300',{fulfillment:'BORROW',custodyLotId:lot.id,borrowValue:'360'})]);let loan=(await records('erpBorrowings'))[0];

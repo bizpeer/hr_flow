@@ -3,6 +3,12 @@ const {authorizeErpAdmin:authorizeContext}=require('./erp-governance');
 const {erpMaster:master}=require('./erp-service');
 const M=require('./erp-ledger-model');
 const {custodyContext}=require('./erp-custody-model');
+function checkRemaining(remaining,requested,label) {
+  if(!Number.isSafeInteger(remaining)||remaining<0)fail('failed-precondition','보관·차용 잔량을 확인해 주세요.');
+  if(requested<=remaining)return;
+  const quantity=(remaining/10000).toLocaleString('ko-KR',{maximumFractionDigits:4});
+  fail('failed-precondition',label+' 수량은 '+quantity+'입니다. 보관 현황을 새로고침하고 수량을 확인해 주세요.');
+}
 function inputOf(v) {
   M.exactObject(v,['type','date','notes','itemId','warehouseId','ownerPartnerId','quantity','lotId','borrowingId','sourceId','reference']);
   if (!['REGISTER','DELIVER','REPAY','CANCEL'].includes(v.type)) fail('invalid-argument','보관 처리 유형을 확인해 주세요.');
@@ -60,12 +66,14 @@ function createErpCustodyService({db,now=()=>new Date()}) {
       Object.assign(summary,{name:item.name,ownerName:owner.name,warehouseName:warehouse.name,notice:'이미 판매한 타사 소유 보관품입니다. 매출·회사 재고자산에 중복 반영하지 않습니다.'});
     } else if(input.type==='DELIVER') {
       const lot=await custody.read('erpCustodyLots',input.lotId);custody.validate(lot);
-      if(input.date<lot.date||lot.availableQuantityScaled<input.quantityScaled)fail('failed-precondition','보관일 이후, 실제 보관 수량 범위에서 인도해 주세요.');
+      if(input.date<lot.date)fail('failed-precondition','보관일 또는 그 이후 날짜를 선택해 주세요.');
+      checkRemaining(lot.availableQuantityScaled,input.quantityScaled,'인도 가능');
       lot.availableQuantityScaled-=input.quantityScaled;lot.deliveredQuantityScaled+=input.quantityScaled;custody.put('erpCustodyLots',input.lotId,lot);
       Object.assign(summary,{name:lot.name,ownerName:lot.ownerName,warehouseName:lot.warehouseName,remaining:lot.availableQuantityScaled/10000});
     } else if(input.type==='REPAY') {
       const loan=await custody.read('erpBorrowings',input.borrowingId),lot=await custody.read('erpCustodyLots',loan.lotId);custody.validate(lot);
-      if(input.date<loan.date||input.quantityScaled>loan.outstandingQuantityScaled)fail('failed-precondition','차용일 이후, 미반환 수량 범위에서 반환해 주세요.');
+      if(input.date<loan.date)fail('failed-precondition','차용일 또는 그 이후 날짜를 선택해 주세요.');
+      checkRemaining(loan.outstandingQuantityScaled,input.quantityScaled,'미반환');
       stock=await inventory(loan.itemId,loan.warehouseId);
       const {actual,evaluation,effect}=require('./erp-inbound-repayment').repay(custody,loan,lot,stock,input.quantityScaled,input.date);
       custody.put('erpBorrowings',input.borrowingId,loan);custody.put('erpCustodyLots',loan.lotId,lot);

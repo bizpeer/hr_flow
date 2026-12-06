@@ -8,7 +8,7 @@ const number = (v: number) => v.toLocaleString('ko-KR', {maximumFractionDigits: 
 const labels: Record<string, string> = {REGISTER: '기존 판매분 보관 등록', DELIVER: '소유 거래처에 인도', REPAY: '차용품 현물 반환', CANCEL: '보관 처리 취소'};
 export function ErpCustodyPanel({companyId,initialBorrowingId=''}: {companyId: string;initialBorrowingId?:string}) {
   const [data, setData] = useState<CustodyList | null>(null), [items, setItems] = useState<ErpRecord[]>([]), [warehouses, setWarehouses] = useState<ErpRecord[]>([]), [partners, setPartners] = useState<ErpRecord[]>([]);
-  const [input, setInput] = useState<CustodyInput>({type: initialBorrowingId?'REPAY':'REGISTER',borrowingId:initialBorrowingId, date: erpToday(), notes: '', quantity: '', itemId: '', warehouseId: '', ownerPartnerId: '', reference: ''});
+  const [input, setInput] = useState<CustodyInput>({type: initialBorrowingId?'REPAY':'REGISTER',borrowingId:initialBorrowingId, date: erpToday(), notes: '', quantity: undefined, itemId: '', warehouseId: '', ownerPartnerId: '', reference: ''});
   const [job, setJob] = useState<CustodyJob | null>(null), [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(true), [error, setError] = useState('');
   const live = useRef(true), lock = useRef(false), attempt = useRef(crypto.randomUUID());
   useEffect(() => {live.current = true; void Promise.all([api.list(companyId), erpChoices(companyId, 'items'), erpChoices(companyId, 'warehouses'), erpChoices(companyId, 'partners')]).then(([d, i, w, p]) => {if (live.current) {setData(d);if(initialBorrowingId&&!d.borrowings.some(r=>r.id===initialBorrowingId&&r.outstandingQuantityScaled>0))setError('선택한 차용은 반환 완료되었거나 현재 조회할 수 없습니다. 현황을 확인해 주세요.'); setItems(i); setWarehouses(w); setPartners(p);}}).catch(e => {if (live.current) setError(getErrorMessage(e));}).finally(() => {if (live.current) setBusy(false);}); return () => {live.current = false;};}, [companyId,initialBorrowingId]);
@@ -63,8 +63,17 @@ export function ErpCustodyPanel({companyId,initialBorrowingId=''}: {companyId: s
     const deliveries=data!.lots.filter(l=>ids.includes(l.id)&&l.availableQuantityScaled>0);
     const repayments=data!.borrowings.filter(l=>ids.includes(l.lotId)&&l.outstandingQuantityScaled>0);
     setGroupKey(key);
-    change({type,lotId:deliveries.length===1?deliveries[0].id:'',borrowingId:repayments.length===1?repayments[0].id:'',quantity:'',notes:'',sourceId:undefined});
+    change({type,lotId:deliveries.length===1?deliveries[0].id:'',borrowingId:repayments.length===1?repayments[0].id:'',quantity:undefined,notes:'',sourceId:undefined});
   }
+  const processing = input.type === 'DELIVER' || input.type === 'REPAY';
+  const remainingScaled = input.type === 'DELIVER'
+    ? lots.find(l => l.id === input.lotId)?.availableQuantityScaled
+    : input.type === 'REPAY' ? loans.find(l => l.id === input.borrowingId)?.outstandingQuantityScaled : undefined;
+  const remaining = remainingScaled == null ? undefined : remainingScaled / 10000;
+  // An untouched field follows the selected balance. Clearing a typed quantity must never submit the full amount.
+  const quantity = processing && job ? String(job.summary.quantity)
+    : input.quantity ?? (remaining == null ? '' : String(remaining));
+  const exceeds = remaining != null && Number(quantity) > remaining;
   async function refresh() {const result = await api.list(companyId); if (live.current) {setData(result);setLoadingSales(true);setSales([]);reload(v=>v+1);}}
   async function preview() {
     const v: CustodyInput = {type: input.type, date: input.date, notes: input.notes};
@@ -76,12 +85,14 @@ export function ErpCustodyPanel({companyId,initialBorrowingId=''}: {companyId: s
       if(Number(v.quantity)>sale.remaining)throw new Error('보관 가능 수량은 '+number(sale.remaining)+' '+sale.unit+'입니다.');
       v.notes=input.notes.trim()||'기존 판매분 보관';
     }
-    else {v.quantity = input.quantity; if (input.type === 'REGISTER') Object.assign(v, {itemId: input.itemId, warehouseId: input.warehouseId, ownerPartnerId: input.ownerPartnerId, reference: input.reference}); if (input.type === 'DELIVER') v.lotId = input.lotId; if (input.type === 'REPAY') v.borrowingId = input.borrowingId;}
+    else {
+      if(processing && (remaining == null || exceeds)) throw new Error('처리 대상과 남은 수량을 확인해 주세요.');
+      v.quantity = quantity; if (input.type === 'REGISTER') Object.assign(v, {itemId: input.itemId, warehouseId: input.warehouseId, ownerPartnerId: input.ownerPartnerId, reference: input.reference}); if (input.type === 'DELIVER') v.lotId = input.lotId; if (input.type === 'REPAY') v.borrowingId = input.borrowingId;}
     const result = await api.preview(companyId, attempt.current, v); if (live.current) {setJob(result.job); setConfirmed(false);}
   }
   const done = job?.status === 'COMMITTED';
   return <div className="erp-movement" aria-busy={busy}>
-    <section className="wf-panel" aria-label="보관·차용 현황"><div className="erp-list-head"><h2 className="wf-section-title">타사 소유 보관품 · 차용 현황</h2><button className="wf-btn" disabled={busy} onClick={() => void run(async()=>{if(!job){setSaleId('');if(!manual&&input.type==='REGISTER')change({quantity:'',warehouseId:''});}await refresh();})}>보관 현황 새로고침</button></div>
+    <section className="wf-panel" aria-label="보관·차용 현황"><div className="erp-list-head"><h2 className="wf-section-title">타사 소유 보관품 · 차용 현황</h2><button className="wf-btn" disabled={busy} onClick={() => void run(async()=>{if(processing&&!done)change({});if(!job){setSaleId('');if(!manual&&input.type==='REGISTER')change({quantity:'',warehouseId:''});}await refresh();})}>보관 현황 새로고침</button></div>
       <p className="wf-muted">소유 거래처·품목·창고별 현재 잔량입니다. 두 수량이 모두 0이면 표시하지 않습니다.</p>
       {!!balances.length && <div className="erp-table-scroll"><table className="erp-table">
         <thead><tr><th>소유 거래처</th><th>품목·창고</th><th>고객 소유 보관품</th><th>차용 미반환</th><th>처리</th></tr></thead>
@@ -126,11 +137,26 @@ export function ErpCustodyPanel({companyId,initialBorrowingId=''}: {companyId: s
           <option value="">{manual?'창고 선택':'출고 선택 시 자동 표시'}</option>{[...locations].map(([id,name])=><option key={id} value={id}>{name}</option>)}
         </select></label>
       </>}
-      {input.type === 'DELIVER' && <label className="wf-field"><span>인도할 보관품 *</span><select className="wf-input" required value={input.lotId || ''} onChange={e => change({lotId: e.target.value})}><option value="">선택</option>{lots.map(l => <option key={l.id} value={l.id}>{l.ownerName} · {l.name} · {l.warehouseName} · {l.reference} · {l.date} · {number(l.availableQuantityScaled / 10000)}</option>)}</select></label>}
-      {input.type === 'REPAY' && <label className="wf-field"><span>반환할 차용 건 *</span><select className="wf-input" required value={input.borrowingId || ''} onChange={e => change({borrowingId: e.target.value})}><option value="">선택</option>{loans.map(l => <option key={l.id} value={l.id}>{l.ownerName} → {l.buyerName} · {l.name} · {l.warehouseName} · {l.date} · {l.id.slice(-6)} · {number(l.outstandingQuantityScaled / 10000)}</option>)}</select></label>}
-      {input.type !== 'CANCEL' && <label className="wf-field"><span>{input.type==='REGISTER'&&!manual?'보관 수량 (비우면 전량)':'보관 처리수량 *'}</span><input className="wf-input" required={input.type!=='REGISTER'||manual} placeholder={sale?'기본 전량 '+number(sale.remaining)+' '+sale.unit:undefined} inputMode="decimal" value={input.quantity} onChange={e => change({quantity: e.target.value})} /></label>}
+      {input.type === 'DELIVER' && <label className="wf-field"><span>인도할 보관품 *</span><select className="wf-input" required value={input.lotId || ''} onChange={e => change({lotId: e.target.value,quantity:undefined})}><option value="">선택</option>{lots.map(l => <option key={l.id} value={l.id}>{l.ownerName} · {l.name} · {l.warehouseName} · {l.reference} · {l.date} · {number(l.availableQuantityScaled / 10000)}</option>)}</select></label>}
+      {input.type === 'REPAY' && <label className="wf-field"><span>반환할 차용 건 *</span><select className="wf-input" required value={input.borrowingId || ''} onChange={e => change({borrowingId: e.target.value,quantity:undefined})}><option value="">선택</option>{loans.map(l => <option key={l.id} value={l.id}>{l.ownerName} → {l.buyerName} · {l.name} · {l.warehouseName} · {l.date} · {l.id.slice(-6)} · {number(l.outstandingQuantityScaled / 10000)}</option>)}</select></label>}
+      {input.type !== 'CANCEL' && <div className="wf-field">
+        <label htmlFor="custody-quantity">{input.type==='REGISTER'&&!manual?'보관 수량 (비우면 전량)':'보관 처리수량 *'}</label>
+        <input id="custody-quantity" className="wf-input" required={input.type!=='REGISTER'||manual}
+          disabled={processing && remaining == null} aria-invalid={!done && exceeds}
+          aria-describedby={processing&&!done?'custody-quantity-help':undefined}
+          placeholder={input.type==='REGISTER'&&sale?'기본 전량 '+number(sale.remaining)+' '+sale.unit:undefined}
+          inputMode="decimal" value={quantity} onChange={e => change({quantity:e.target.value})} />
+        {processing&&!done&&<div id="custody-quantity-help" className="erp-actions">
+          {remaining==null?<small>먼저 처리할 건을 선택하세요.</small>:<>
+            <small className={exceeds?'erp-error':'wf-muted'} aria-live="polite">
+              {input.type==='DELIVER'?'인도 가능':'미반환'} {number(remaining)} · {exceeds?'남은 수량을 초과했습니다.':'일부만 처리하려면 수량을 변경하세요.'}
+            </small>
+            <button type="button" className="wf-btn" disabled={quantity===String(remaining)} onClick={()=>change({quantity:undefined})}>전량 입력</button>
+          </>}
+        </div>}
+      </div>}
       <label className="wf-field"><span>{input.type==='REGISTER'&&!manual?'보관 처리 사유':'보관 처리 사유 *'}</span><input className="wf-input" required={input.type!=='REGISTER'||manual} placeholder={input.type==='REGISTER'&&!manual?'기존 판매분 보관':undefined} maxLength={500} value={input.notes} onChange={e => change({notes: e.target.value})} /></label>
-      <div className="erp-actions"><button className="wf-btn wf-btn-primary" disabled={input.type==='REGISTER'&&!manual&&!sale}>보관 검증·미리보기</button></div>
+      <div className="erp-actions"><button className="wf-btn wf-btn-primary" disabled={processing ? remaining==null||exceeds||!(Number(quantity)>0) : input.type==='REGISTER'&&!manual&&!sale}>보관 검증·미리보기</button></div>
     </fieldset></form>
       {input.type === 'REPAY' && <p className="wf-muted">차용한 품목·창고의 회사 소유 재고로 반환합니다. 반환 원가는 이동평균으로 계산하며 최초 평가금액과의 차이를 매출원가에 반영합니다.</p>}
       {job && <div aria-label="보관 처리 미리보기"><p>{labels[job.summary.type]} · {job.summary.ownerName} · {job.summary.name} · {job.summary.warehouseName} · {number(job.summary.quantity)}</p>
