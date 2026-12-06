@@ -93,9 +93,9 @@ export interface CustodyInput { type: 'REGISTER' | 'DELIVER' | 'REPAY' | 'CANCEL
 export interface CustodySummary { type: string; quantity: number; name: string; ownerName: string; warehouseName: string; notice?: string; remaining?: number; actualCost?: number; evaluationCost?: number; costDifference?: number }
 export interface CustodyJob { id: string; companyId: string; fingerprint: string; status: 'PENDING' | 'COMMITTED'; input: CustodyInput; summary: CustodySummary }
 export interface CustodyList { companyId: string; lots: CustodyLot[]; borrowings: Borrowing[]; operations: { id: string; inboundId?:string; input: CustodyInput; summary: CustodySummary; cancelledBy: string | null }[] }
-export interface HeldSale {id:string;date:string;documentNo:string;partnerName:string;code:string;name:string;unit:string;remaining:number}
+export interface HeldSale {id:string;itemId:string;partnerId:string;warehouseId:string;rowNo:number;date:string;documentNo:string;partnerName:string;code:string;name:string;unit:string;remaining:number}
 export const erpCustody = {
-  sales:(companyId:string,id:string)=>call<{companyId:string;rows:HeldSale[]}>('manageErpCustody',companyId,'sales',{id}),
+  sales:(companyId:string,id?:string)=>call<{companyId:string;rows:HeldSale[]}>('manageErpCustody',companyId,'sales',id?{id}:{}),
   list: (companyId: string) => call<CustodyList>('manageErpCustody', companyId, 'list'),
   preview: (companyId: string, id: string, input: CustodyInput) => call<{job: CustodyJob}>('manageErpCustody', companyId, 'preview', {id, input}),
   commit: (companyId: string, job: CustodyJob) => call<{job: CustodyJob}>('manageErpCustody', companyId, 'commit', {id: job.id, fingerprint: job.fingerprint}),

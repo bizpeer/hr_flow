@@ -9,8 +9,10 @@ function eligible(r,link){
   return r.quantityScaled-(link.returnedQuantityScaled||0)-(link.heldQuantityScaled||0);
 }
 async function sales(tx,parent,warehouseId){
-  const docs=await tx.get(parent.collection('erpMovements').where('warehouseId','==',warehouseId).limit(20001));
-  if(docs.size>20000)fail('resource-exhausted','창고 거래가 20,000건을 초과했습니다. 기간 분할 조회가 필요합니다.');
+  const movements=parent.collection('erpMovements');
+  const query=warehouseId?movements.where('warehouseId','==',warehouseId):movements.where('direction','==','출고');
+  const docs=await tx.get(query.limit(20001));
+  if(docs.size>20000)fail('resource-exhausted','조회 대상 거래가 20,000건을 초과했습니다. 기간 분할 조회가 필요합니다.');
   const candidates=docs.docs.filter(d=>{master.verifyTenant(d.data(),parent.id);return eligible(d.data(),{})>0;});
   const rows=[];
   for(let i=0;i<candidates.length;i+=100){
@@ -20,10 +22,10 @@ async function sales(tx,parent,warehouseId){
       const r=d.data(),link=links[j].data()||{};
       if(links[j].exists)master.verifyTenant(link,parent.id);
       const remaining=eligible(r,link);
-      if(remaining>0)rows.push({id:d.id,date:r.originalTradeDate||r.date,documentNo:r.documentNo,partnerName:r.partnerName,code:r.code,name:r.name,unit:r.unit||'',remaining:remaining/10000});
+      if(remaining>0)rows.push({id:d.id,itemId:r.itemId,partnerId:r.partnerId,warehouseId:r.warehouseId,order:r.order||0,rowNo:r.rowNo||0,date:r.originalTradeDate||r.date,documentNo:r.documentNo,partnerName:r.partnerName,code:r.code,name:r.name,unit:r.unit||'',remaining:remaining/10000});
     });
   }
-  return rows.sort((a,b)=>b.date.localeCompare(a.date)||a.documentNo.localeCompare(b.documentNo));
+  return rows.sort((a,b)=>b.date.localeCompare(a.date)||b.order-a.order||a.rowNo-b.rowNo||a.id.localeCompare(b.id));
 }
 async function reservation(tx,parent,id,qty,date){
   const ref=parent.collection('erpMovementLinks').doc(id);

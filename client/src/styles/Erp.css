@@ -366,3 +366,7 @@
 .erp-trade-changes .trade-increase { color:#075c9a; font-weight:600; }
 .erp-trade-changes .trade-decrease { color:#ad253b; font-weight:600; }
 .erp-trade-changes .erp-table-scroll { margin-block:12px; }
+
+.erp-custody-sales { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:10px; }
+.erp-custody-sales button { border:1px solid var(--wf-border); border-radius:10px; }
+.erp-custody-sales button[aria-pressed=true] { background:var(--wf-accent-light,#fceefb); border-color:var(--wf-accent); box-shadow:inset 3px 0 var(--wf-accent); }

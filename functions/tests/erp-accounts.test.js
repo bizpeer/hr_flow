@@ -61,6 +61,17 @@ test('aging counts UTC calendar days across leap years and omits future financia
   const r=settlementReport(data,'2024-03-01');assert.deepEqual(r.totals,[{currency:'USD',balance:135,refundDue:0}]);assert.equal(r.documents[0].overdueDays,2);assert.equal(r.documents[0].overdueAmount,135);assert.equal(settlementReport(data,'2024-03-02').documents[0].overdueAmount,100);
 });
 test('receivables, bundles and customer custody remain atomic and tenant-scoped',async t=>{try{
+  await t.test('custody sale choices subtract partial reservations and reject excess across warehouse views',async()=>{
+    await reset(false);
+    await post('입고',[line('PART','10','100')]);
+    const [sale]=await post('출고',[line('PART','8','200')],{partnerId:'owner'});
+    const register={type:'REGISTER',sourceId:sale.id,quantity:'3'};
+    await commit(custody,await preview(custody,register));
+    assert.equal((await custody(req({action:'sales'}))).rows[0].remaining,5);
+    await reject(preview(custody,{...register,quantity:'6'}));
+    await commit(custody,await preview(custody,{...register,quantity:'5'}));
+    assert.deepEqual((await custody(req({action:'sales'}))).rows,[]);
+  });
   await t.test('sold goods move to custody once, source cost and revised inbound repayment reconcile',async()=>{
     await reset(false);
     await post('입고',[line('PART','270','5102')]);
@@ -70,7 +81,9 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
       assert.equal(result.companyId,'a');
       return result.rows;
     };
-    assert.equal((await sales())[0].remaining,270);
+    const all=(await custody(req({action:'sales'}))).rows;
+    assert.deepEqual(all,await sales());
+    assert.deepEqual([all[0].partnerId,all[0].itemId,all[0].warehouseId,all[0].remaining],['owner','part','wh',270]);
     const hold={type:'REGISTER',sourceId:sale.id,quantity:'270'};
     const job=await preview(custody,hold);await commit(custody,job);
     assert.equal((await sales()).length,0);
