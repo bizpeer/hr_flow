@@ -1,3 +1,5 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
+import {useErpPartners} from './useErpPartners';
 import {useEffect,useRef,useState} from 'react';
 import {erpLedgerService as api,type PurchaseRow} from '../services/erpLedgerService';
 import {erpToday} from '../services/erpAccountService';
@@ -5,10 +7,11 @@ import {getErrorMessage} from '../utils/errors';
 import {ErpCorrectionPanel} from './ErpCorrectionPanel';
 
 export function ErpPurchases({companyId}:{companyId:string}){
-  const [filters,setFilters]=useState({from:erpToday().slice(0,8)+'01',to:erpToday(),partner:'',item:''});
+  const [filters,setFilters]=useState({from:erpToday().slice(0,8)+'01',to:erpToday(),partner:'',partnerId:'',item:''});
   const [rows,setRows]=useState<PurchaseRow[]>([]),[more,setMore]=useState(false);
   const [selected,select]=useState<(PurchaseRow&{remove:boolean})|null>(null);
   const [busy,setBusy]=useState(false),[posting,setPosting]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const directory=useErpPartners(companyId);
   const query=useRef(filters),epoch=useRef(0);
   useEffect(()=>{const ref=epoch;return()=>{ref.current++;};},[]);
   async function load(offset=0){
@@ -22,7 +25,7 @@ export function ErpPurchases({companyId}:{companyId:string}){
   return <section className="wf-panel" aria-label="입고검색">
     <h2 className="wf-section-title">입고검색</h2>
     <form className="erp-form-fields" onSubmit={e=>{e.preventDefault();query.current=filters;select(null);setRows([]);setMore(false);setNotice('');void load().catch(()=>{});}}>
-      {(['from','to','partner','item'] as const).map(key=><label key={key} className="wf-field">{{from:'입고 시작일',to:'입고 종료일',partner:'거래처명',item:'품목명·코드'}[key]}
+      {(['from','to','partner','item'] as const).map(key=>key==='partner'?<ErpPartnerPicker key={key} {...directory} filter label="거래처명" value={filters.partnerId} search={filters.partner} onSearch={partner=>setFilters(v=>({...v,partner}))} onSelect={partnerId=>setFilters(v=>({...v,partnerId}))}/>:<label key={key} className="wf-field">{{from:'입고 시작일',to:'입고 종료일',partner:'거래처명',item:'품목명·코드'}[key]}
         <input className="wf-input" type={['from','to'].includes(key)?'date':'text'} required={['from','to'].includes(key)} maxLength={80} value={filters[key]} onChange={e=>setFilters({...filters,[key]:e.target.value})}/></label>)}
       <button className="wf-btn wf-btn-primary" disabled={busy||posting}>입고 조회</button>
     </form>

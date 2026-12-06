@@ -27,7 +27,7 @@ export function ReceiptTools({companyId,onDocument,onChanged}: {companyId: strin
   async function query() {const result = await api.report(companyId, from, to, filter); if (live.current) setReport(result);}
   const done = job?.status === 'COMMITTED';
   return <div className="erp-movement" aria-busy={busy}>
-    <details><summary>거래처 미수명세서 출력·과거 입금상태 조회</summary><ErpPaymentPanel companyId={companyId} refreshKey={settlementVersion} onCollect={collect}/></details>
+    <details><summary>거래처 미수명세서 출력·과거 입금상태 조회</summary><ErpPaymentPanel directory={partners} companyId={companyId} refreshKey={settlementVersion} onCollect={collect}/></details>
     <button className="wf-btn wf-btn-primary" onClick={()=>collect({})}>수금 등록·기존 수금 재사용</button>
     {collection&&<ErpCollectionPanel key={collection.key} companyId={companyId} target={collection.target} onDocument={onDocument} onSaved={async()=>{setSettlementVersion(v=>v+1);onChanged();await query();}}/>}
     <details open={legacyOpen} onToggle={e=>setLegacyOpen(e.currentTarget.open)}><summary>환불·수금 취소 관리</summary>
@@ -36,7 +36,7 @@ export function ReceiptTools({companyId,onDocument,onChanged}: {companyId: strin
         <fieldset disabled={busy || done} className="erp-form-fields">
           <label className="wf-field"><span>수금 처리유형</span><select className="wf-input" value={input.type} onChange={e => change({type: e.target.value as ReceiptInput['type']})}><option value="REFUND">환불</option>{input.sourceId && <option value="CANCEL">원수금·환불 취소</option>}</select></label>
           <label className="wf-field"><span>수금 처리일 *</span><input className="wf-input" type="date" required value={input.date} onChange={e => change({date: e.target.value})} /></label>
-          {input.type !== 'CANCEL' && <><label className="wf-field"><span>수금 거래처 *</span><select className="wf-input" required value={input.partnerId} onChange={e => change({partnerId: e.target.value})}><option value="">선택</option>{partners.filter(p => p.active).map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}</select></label>
+          {input.type !== 'CANCEL' && <><ErpPartnerPicker label="수금 거래처 *" rows={partners.filter(p=>p.active)} value={input.partnerId||''} onSelect={partnerId=>change({partnerId})}/>
             <label className="wf-field"><span>수금 통화</span><select className="wf-input" value={input.currency} onChange={e => change({currency: e.target.value})}>{['KRW', 'USD', 'EUR', 'JPY', 'CNY'].map(c => <option key={c}>{c}</option>)}</select></label>
             <label className="wf-field"><span>수금·환불 금액 *</span><ErpDecimalInput className="wf-input" required inputMode="decimal" value={input.amount??""} onValue={raw => change({amount: raw})} /></label>
             <label className="wf-field"><span>수금 방법</span><select className="wf-input" value={input.method} onChange={e => change({method: e.target.value})}>{['BANK', 'CASH', 'CARD', 'OTHER'].map(m => <option key={m} value={m}>{labels[m]}</option>)}</select></label>
@@ -49,7 +49,7 @@ export function ReceiptTools({companyId,onDocument,onChanged}: {companyId: strin
         <button className="wf-btn" disabled={busy} onClick={() => change({type: 'REFUND', sourceId: undefined, amount: '', notes: ''})}>{done ? '새 환불 입력' : '입력 재검토'}</button></div>}
     </section>
     </details>
-    <ErpSettlementPanel onChanged={onChanged} companyId={companyId} refreshKey={settlementVersion} onCollect={collect} />
+    <ErpSettlementPanel directory={partners} onChanged={onChanged} companyId={companyId} refreshKey={settlementVersion} onCollect={collect} />
     <details><summary>수금·환불 취소 대상 조회</summary><section className="wf-panel"><form onSubmit={e => {e.preventDefault(); void run(query);}}><fieldset disabled={busy} className="erp-form-fields">
         <label className="wf-field"><span>취소 대상 조회 시작일</span><input className="wf-input" type="date" required value={from} onChange={e => {setFrom(e.target.value); setReport(null);}} /></label>
         <label className="wf-field"><span>취소 대상 조회 종료일</span><input className="wf-input" type="date" required value={to} onChange={e => {setTo(e.target.value); setReport(null);}} /></label>

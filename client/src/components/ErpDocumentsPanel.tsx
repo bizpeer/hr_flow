@@ -1,3 +1,5 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
+import {erpChoices} from '../services/erpAccountService';
 import {ErpDecimalInput} from './ErpDecimalInput';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -56,10 +58,10 @@ function StatementPreview({preview}:{preview:NonNullable<TradeDocument['preview'
   </>;
 }
 
-function DraftEditor({ companyId, document, items, partners, busy, onSave, onIssue, onPdf, onDirty, moreItems, morePartners, initialSource, lockedSource }: {
+function DraftEditor({ companyId, document, items, partners, busy, onSave, onIssue, onPdf, onDirty, moreItems, initialSource, lockedSource }: {
   lockedSource?: boolean; companyId: string; document: TradeDocument; items: ErpRecord[]; partners: ErpRecord[]; busy: boolean;
   onSave: (value: DocumentInput) => void; onIssue: () => void; onPdf: () => void; onDirty: (value: boolean) => void;
-  moreItems?: () => void; morePartners?: () => void; initialSource?: SourceDocument | null;
+  moreItems?: () => void; initialSource?: SourceDocument | null;
 }) {
   const [form, setForm] = useState<DocumentInput>(document.input!), [dirty, setDirty] = useState(false), [confirmed, setConfirmed] = useState(false);
   const [source, setSource] = useState<SourceDocument | null>(initialSource && initialSource.documentNo === document.input?.sourceDocumentNo ? initialSource : null), [sourceBusy, setSourceBusy] = useState(false), [error, setError] = useState('');
@@ -84,9 +86,7 @@ function DraftEditor({ companyId, document, items, partners, busy, onSave, onIss
     <fieldset className="erp-form-fields" disabled={disabled}>
       <label className="wf-field"><span>발행일 *</span><input className="wf-input" type="date" required value={form.issueDate} onChange={event => change({ issueDate: event.target.value })} /></label>
       {proforma ? <><label className="wf-field"><span>견적 유효기간 *</span><input className="wf-input" type="date" required min={form.issueDate} value={form.validUntil} onChange={event => change({ validUntil: event.target.value })} /></label>
-        <label className="wf-field"><span>거래처 *</span><select className="wf-input" required value={form.partnerId} onChange={event => change({ partnerId: event.target.value })}><option value="">거래처 선택</option>
-          {partners.filter(row => row.active && row.type !== 'SUPPLIER').map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}
-          {form.partnerId && !partners.some(row => row.id === form.partnerId) && <option value={form.partnerId}>{preview?.buyer.name || '저장된 거래처'}</option>}</select>{morePartners && <button type="button" className="wf-btn" onClick={morePartners}>거래처 더 불러오기</button>}</label>
+        <ErpPartnerPicker label="거래처 *" rows={partners.filter(row=>row.active&&row.type!=='SUPPLIER')} value={form.partnerId} fallback={form.partnerId?preview?.buyer.name||'저장된 거래처':''} onSelect={partnerId=>change({partnerId})}/>
         <label className="wf-field"><span>통화 *</span><select className="wf-input" value={form.currency} onChange={event => change({ currency: event.target.value })}>{['KRW', 'USD', 'EUR', 'JPY', 'CNY'].map(currency => <option key={currency}>{currency}</option>)}</select></label>
         <label className="wf-field"><span>Buyer name (영문) *</span><input className="wf-input" required maxLength={200} value={form.buyerNameEn} onChange={event => change({ buyerNameEn: event.target.value })} /></label>
         <label className="wf-field"><span>Buyer address (영문) *</span><input className="wf-input" required maxLength={300} value={form.buyerAddressEn} onChange={event => change({ buyerAddressEn: event.target.value })} /></label></> :
@@ -142,7 +142,7 @@ export function ErpDocumentsPanel({ companyId, initialSourceDocumentNo = '', ini
   const [profileDirty,setProfileDirty]=useState(false);
   const [initialSource, setInitialSource] = useState<SourceDocument | null>(null);
   const [meta, setMeta] = useState<DocumentMeta | null>(null), [documents, setDocuments] = useState<TradeDocument[]>([]), [cursor, setCursor] = useState<DocumentCursor | null>(null);
-  const [items, setItems] = useState<ErpRecord[]>([]), [partners, setPartners] = useState<ErpRecord[]>([]), [itemCursor, setItemCursor] = useState<ErpCursor | null>(null), [partnerCursor, setPartnerCursor] = useState<ErpCursor | null>(null);
+  const [items, setItems] = useState<ErpRecord[]>([]), [partners, setPartners] = useState<ErpRecord[]>([]), [itemCursor, setItemCursor] = useState<ErpCursor | null>(null);
   const [selected, setSelected] = useState<TradeDocument | null>(null), [busy, setBusy] = useState(true), [dirty, setDirty] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [reason, setReason] = useState(''), [cancelChecked, setCancelChecked] = useState(false);
   const [returnDate,setReturnDate]=useState(today()),[returnReason,setReturnReason]=useState(''),[returnChecked,setReturnChecked]=useState(false);
@@ -151,8 +151,8 @@ export function ErpDocumentsPanel({ companyId, initialSourceDocumentNo = '', ini
     let active=true;live.current = true;
     const pickedRequest=initialDraftId?api.get(companyId,initialDraftId):Promise.resolve(null);
     const sourceRequest=initialSourceDocumentNo?api.sources(companyId,initialSourceDocumentNo,'STATEMENT').catch(failure=>{if(active)setError(getErrorMessage(failure));return null;}):Promise.resolve(null);
-    void Promise.all([api.meta(companyId), api.list(companyId, undefined, initialSourceDocumentNo || undefined), erpService.list(companyId, 'items', '', 'name'), erpService.list(companyId, 'partners', '', 'name'), sourceRequest,pickedRequest]).then(async ([m, list, i, p, source,picked]) => {
-      if (!active) return; setMeta(m); setDocuments(list.documents); setCursor(list.cursor); setItems(i.records); setItemCursor(i.nextCursor); setPartners(p.records); setPartnerCursor(p.nextCursor);
+    void Promise.all([api.meta(companyId), api.list(companyId, undefined, initialSourceDocumentNo || undefined), erpService.list(companyId, 'items', '', 'name'), erpChoices(companyId,'partners'), sourceRequest,pickedRequest]).then(async ([m, list, i, p, source,picked]) => {
+      if (!active) return; setMeta(m); setDocuments(list.documents); setCursor(list.cursor); setItems(i.records); setItemCursor(i.nextCursor); setPartners(p);
       if(picked){setSelected(picked.document);}
       else if(initialSourceDocumentNo&&list.documents.some(doc=>doc.kind==='STATEMENT'&&doc.status!=='CANCELLED')){
         const target=list.documents.find(doc=>doc.kind==='STATEMENT'&&doc.status!=='CANCELLED');
@@ -198,7 +198,7 @@ export function ErpDocumentsPanel({ companyId, initialSourceDocumentNo = '', ini
         onDirty={setDirty} onSave={input => void run(() => result(api.save(companyId, selected.id, selected.revision, input), '초안을 저장했습니다. 금액을 확인한 뒤 발행해 주세요.'))}
         onIssue={() => void run(() => result(api.issue(companyId, selected), '발행이 완료되었습니다. PDF를 내려받을 수 있습니다.'))} onPdf={() => void run(() => download(selected, true))}
         moreItems={itemCursor ? () => void run(async () => { const next = await erpService.list(companyId, 'items', '', 'name', itemCursor); if (live.current) { setItems(current => [...current, ...next.records]); setItemCursor(next.nextCursor); } }) : undefined}
-        morePartners={partnerCursor ? () => void run(async () => { const next = await erpService.list(companyId, 'partners', '', 'name', partnerCursor); if (live.current) { setPartners(current => [...current, ...next.records]); setPartnerCursor(next.nextCursor); } }) : undefined} /> : <div className="erp-document-issued">
+         /> : <div className="erp-document-issued">
         {selected.preview?<div className="erp-document-preview"><h3>거래명세표 미리보기</h3><StatementPreview preview={selected.preview}/></div>:<p><strong>{selected.buyerName}</strong> · {selected.issueDate} · 합계 {money(selected.totalMinor, selected.currency)}</p>}
         <p className="erp-form-note">발행본과 재고 처리는 별개입니다. 문서 취소·정정·재다운로드로 입출고 원장이 바뀌지 않습니다.</p>
         {selected.status === 'CANCELLED' && <p className="erp-notice">취소된 문서입니다. {selected.cancelReason} · {selected.cancelledAt.slice(0, 10)}<br />PDF는 취소 전 발행 원본이며, 유효한 문서로 사용하지 마세요.</p>}

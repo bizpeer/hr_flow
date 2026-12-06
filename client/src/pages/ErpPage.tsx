@@ -1,3 +1,4 @@
+import {ErpPartnerPicker} from '../components/ErpPartnerPicker';
 import {ErpDecimalInput} from '../components/ErpDecimalInput';
 import {ErpPurchases} from '../components/ErpPurchases';
 import { ErpWorkQueue } from '../components/ErpWorkQueue';
@@ -158,7 +159,8 @@ function ErpWorkspace({ companyId, companyName, canManage, access, route, initia
   }
   function openOpening(itemId = '') { openView('opening', 'inbound', itemId); }
   const [search, setSearch] = useState(''), [searchBy, setSearchBy] = useState<'name' | 'code'>('name');
-  const [records, setRecords] = useState<ErpRecord[]>([]), [cursor, setCursor] = useState<ErpCursor | null>(null);
+  const [partnerChoice,setPartnerChoice]=useState(''),[partnerText,setPartnerText]=useState('');
+  const [allRecords, setRecords] = useState<ErpRecord[]>([]), [cursor, setCursor] = useState<ErpCursor | null>(null);
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [reload, setReload] = useState(0);
   const [selected, setSelected] = useState<ErpRecord | null>(null), [stock, setStock] = useState<InventoryResult | null>(null);
   const [stockLoading, setStockLoading] = useState(false), [stockError, setStockError] = useState('');
@@ -170,7 +172,10 @@ function ErpWorkspace({ companyId, companyName, canManage, access, route, initia
   function showInventory() { openView('items', 'stock'); }
 
   function choose(record: ErpRecord) { stockGeneration.current++; setSelected({ ...record }); setEditor(null); setStock(null); setStockError(''); }
+  const norm=(v:string)=>v.normalize('NFKC').toLowerCase().replace(/\s/g,'');
+  const records=kind==='partners'?allRecords.filter(r=>partnerChoice?r.id===partnerChoice:norm(r.name).includes(norm(partnerText))||norm(r.code).includes(norm(partnerText))):allRecords;
   function reset() {
+    setPartnerChoice('');setPartnerText('');
     generation.current++; stockGeneration.current++; preferred.current = '';
     setRecords([]); setCursor(null); setSelected(null); setStock(null); setStockError(''); setStockLoading(false); setEditor(null); setError(''); setLoading(true); setNotice('');
   }
@@ -178,7 +183,7 @@ function ErpWorkspace({ companyId, companyName, canManage, access, route, initia
     if (!showMaster) return;
     const epoch = ++generation.current;
     const timer = setTimeout(() => {
-      void erpService.list(companyId, kind, search, searchBy).then(result => {
+      void (kind==='partners'?erpChoices(companyId,kind).then(records=>({records,nextCursor:null})):erpService.list(companyId, kind, search, searchBy)).then(result => {
         if (generation.current !== epoch) return;
         setRecords(result.records); setCursor(result.nextCursor); setError('');
         if (kind === 'items') setSelected(result.records.find(row => row.id === preferred.current) || result.records[0] || null);
@@ -282,8 +287,8 @@ function ErpWorkspace({ companyId, companyName, canManage, access, route, initia
                                       <section className="wf-panel erp-list" aria-label={`${names[kind]} 목록`}>
                                         <div className="erp-list-head"><h2 className="wf-section-title">{names[kind]} 목록</h2>{(kind === 'items' ? inbound : canOperate) && <button ref={addButton} className="wf-btn wf-btn-primary" onClick={() => { if (kind === 'items') openMovement('입고'); else { setEditor({ record: null }); setNotice(''); } }}><Plus size={16} aria-hidden="true" />{kind === 'items' ? '입고등록' : `${names[kind]} 등록`}</button>}</div>
                                         {kind === 'items' && canOperate && <div className="erp-actions"><small className="wf-muted">코드 선택 → 일반상품 입고 / 합성상품 출고 · 품목명 선택 → 재고현황</small><button className="wf-btn" onClick={() => { setEditor({ record: null }); setNotice(''); }}>품목 등록</button></div>}
-                                        <div className="erp-search"><label className="wf-field"><span>검색 기준</span><select className="wf-input" value={searchBy} onChange={e => { reset(); setSearchBy(e.target.value as 'name' | 'code'); }}><option value="name">{names[kind]}명</option><option value="code">코드</option></select></label>
-                                          <label className="wf-field erp-search-term"><span>{searchBy === 'name' ? `${names[kind]}명` : '코드'} 검색</span><input className="wf-input" type="search" value={search} maxLength={120} placeholder="이름 또는 코드의 앞부분 입력" onChange={e => { reset(); setSearch(e.target.value); }} /></label>
+                                        <div className="erp-search">{kind==='partners'?<ErpPartnerPicker filter label="거래처명 검색" rows={allRecords} value={partnerChoice} search={partnerText} onSearch={setPartnerText} onSelect={setPartnerChoice}/>:<><label className="wf-field"><span>검색 기준</span><select className="wf-input" value={searchBy} onChange={e => { reset(); setSearchBy(e.target.value as 'name' | 'code'); }}><option value="name">{names[kind]}명</option><option value="code">코드</option></select></label>
+                                          <label className="wf-field erp-search-term"><span>{searchBy === 'name' ? `${names[kind]}명` : '코드'} 검색</span><input className="wf-input" type="search" value={search} maxLength={120} placeholder="이름 또는 코드의 앞부분 입력" onChange={e => { reset(); setSearch(e.target.value); }} /></label></>}
                                           <button className="wf-btn erp-refresh" aria-label="목록 새로고침" onClick={() => { reset(); setReload(value => value + 1); }}><RefreshCw size={17} aria-hidden="true" /></button></div>
                                         {error && <p role="alert" className="erp-error">{error}</p>}
                                         <div className="erp-table-scroll" aria-busy={loading}><table className="erp-table"><caption className="erp-sr-only">회사별 {names[kind]} 목록</caption><thead><tr><th>코드</th><th>{names[kind]}명</th><th>상태</th><th>관리</th></tr></thead>

@@ -1,3 +1,4 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
 import {ErpDecimalInput} from './ErpDecimalInput';
 import { useEffect, useRef, useState } from 'react';
 import { Download, Upload, FileCheck2, RefreshCw, Pencil, Check, AlertCircle, Sparkles } from 'lucide-react';
@@ -892,25 +893,14 @@ export function ErpImportPanel({ companyId, onInventory }: { companyId: string; 
                       </select>
                     </label>
                     {row.partnerCandidates.length > 0 && (
-                      <label className="wf-field">
-                        <span>{row.sourceRow}행 기존 거래처 선택</span>
-                        <select
-                          className="wf-input"
-                          disabled={busy}
-                          value={options.partnerByRow[row.sourceRow] || ''}
-                          onChange={e => {
-                            const next = { ...options.partnerByRow };
-                            if (e.target.value) next[row.sourceRow] = e.target.value;
-                            else delete next[row.sourceRow];
-                            update({ partnerByRow: next });
-                          }}
-                        >
-                          <option value="">기존 거래처를 선택하거나 신규 등록 확인</option>
-                          {row.partnerCandidates.map(p => (
-                            <option key={p.id} value={p.id}>{p.code} · {p.name}</option>
-                          ))}
-                        </select>
-                      </label>
+                      <ErpPartnerPicker optional disabled={busy} label={row.sourceRow+'행 기존 거래처 선택'}
+                        rows={row.partnerCandidates} value={options.partnerByRow[row.sourceRow]||''}
+                        onSelect={id=>{
+                          const next={...options.partnerByRow};
+                          if(id)next[row.sourceRow]=id;
+                          else delete next[row.sourceRow];
+                          update({partnerByRow:next});
+                        }}/>
                     )}
                   </div>
                 ))}

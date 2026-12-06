@@ -58,17 +58,18 @@ async function replacement({job,rows,sources,balance,link,order}){
 }
 
 async function purchases(tx,parent,filters){
-  M.exactObject(filters,['from','to','partner','item','offset']);
+  M.exactObject(filters,['from','to','partner','partnerId','item','offset']);
   const from=M.date(filters.from),to=M.date(filters.to),offset=filters.offset||0;
   if(from>to||!Number.isSafeInteger(offset)||offset<0)fail('invalid-argument','조회 기간을 확인해 주세요.');
   const norm=s=>master.normalize(s||'').replace(/\s/g,'');
+  const partnerId=filters.partnerId?master.identifier(filters.partnerId):'';
   const partner=norm(M.text(filters.partner||'','거래처',80)),item=norm(M.text(filters.item||'','품목',80));
   const snap=await tx.get(parent.collection('erpMovements').where('date','>=',from).orderBy('date','desc').limit(20001));
   if(snap.size>20000)fail('resource-exhausted','조회 시작일을 더 최근으로 선택하세요.');
   const candidates=snap.docs.map(d=>({...d.data(),id:d.id})).filter(r=>{
     master.verifyTenant(r,parent.id);
     const date=r.originalTradeDate||r.date;
-    return r.type==='MOVEMENTS'&&r.direction==='입고'&&date>=from&&date<=to&&norm(r.partnerName).includes(partner)&&norm([r.code,r.name,r.specification].join(' ')).includes(item);
+    return r.type==='MOVEMENTS'&&r.direction==='입고'&&date>=from&&date<=to&&(!partnerId||r.partnerId===partnerId)&&norm(r.partnerName).includes(partner)&&norm([r.code,r.name,r.specification].join(' ')).includes(item);
   }).sort((a,b)=>(b.originalTradeDate||b.date).localeCompare(a.originalTradeDate||a.date)||b.order-a.order||a.rowNo-b.rowNo);
   const rows=[];
   for(let i=0;i<candidates.length&&rows.length<=offset+30;i+=100){

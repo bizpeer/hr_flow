@@ -40,11 +40,11 @@ function shipmentStatus(state,recovery){
 function createShipmentHandler({db,now,context,load}) {
   return async(request,input,parent)=>{
     const listing=input.action==='shipmentList';
-    M.exactObject(input,['action','companyId',...(listing?['from','to','search','status','shipmentStatus','item','recent','offset','snapshot']:['documentId'])]);
+    M.exactObject(input,['action','companyId',...(listing?['from','to','partnerId','search','status','shipmentStatus','item','recent','offset','snapshot']:['documentId'])]);
     const asOf=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(now());
     let filters,offset;
     if(listing){
-      filters={item:M.text(input.item||'','품목',80),recent:input.recent===true,from:M.date(input.from),to:M.date(input.to),search:M.text(input.search||'','검색어',80),status:input.status||'ALL',shipmentStatus:input.shipmentStatus??'ALL'};
+      filters={partnerId:input.partnerId?master.identifier(input.partnerId):"",item:M.text(input.item||'','품목',80),recent:input.recent===true,from:M.date(input.from),to:M.date(input.to),search:M.text(input.search||'','검색어',80),status:input.status||'ALL',shipmentStatus:input.shipmentStatus??'ALL'};
       offset=input.offset||0;
       if(!['ALL','NORMAL','PARTIAL','FULL','REFUNDED','CANCELLED'].includes(filters.shipmentStatus)||filters.from>filters.to||!['ALL','OPEN','PAID','REFUND'].includes(filters.status)||!Number.isSafeInteger(offset)||offset<0||offset>20000)fail('invalid-argument','조회 조건을 확인해 주세요.');
     }else master.identifier(input.documentId);
@@ -65,7 +65,7 @@ function createShipmentHandler({db,now,context,load}) {
         }
         const rows=report.documents.filter(d=>!d.openingReceivable).map(d=>({...d,...shipmentStatus(states.get(d.id),recoveries.get(d.id)),recoveryCredit:recoveries.get(d.id)?.refundable||0}))
           .filter(d=>filters.shipmentStatus==='ALL'||filters.shipmentStatus===d.shipmentStatus||filters.shipmentStatus==='REFUNDED'&&d.refundComplete)
-          .filter(d=>(!term||matches.has(d.documentNo))&&d.date>=filters.from&&d.date<=filters.to&&(!search||master.normalize(`${d.documentNo} ${d.partnerName}`).includes(search))&&
+          .filter(d=>(!filters.partnerId||d.partnerId===filters.partnerId)&&(!term||matches.has(d.documentNo))&&d.date>=filters.from&&d.date<=filters.to&&(!search||master.normalize(`${d.documentNo} ${d.partnerName}`).includes(search))&&
           (filters.status==='ALL'||filters.status==='OPEN'&&d.balance>0||filters.status==='PAID'&&d.balance===0&&!d.recoveryCredit||filters.status==='REFUND'&&(d.balance<0||d.recoveryCredit>0)));
         rows.sort((a,b)=>b.date.localeCompare(a.date)||(orders.get(b.documentNo)||0)-(orders.get(a.documentNo)||0)||b.documentNo.localeCompare(a.documentNo));
         if(filters.recent)return {companyId:parent.id,asOf,snapshot,rows:rows.slice(0,3),total:Math.min(3,rows.length),nextOffset:null};

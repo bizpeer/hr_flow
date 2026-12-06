@@ -1,3 +1,5 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
+import {useErpPartners} from './useErpPartners';
 import {ErpTradeChanges} from './ErpTradeChanges';
 import {Link} from 'react-router-dom';
 import {erpPath} from '../utils/erpNavigation';
@@ -23,6 +25,7 @@ function ShipmentBadges({row}:{row:ShipmentDocument}){
 }
 
 export function ErpShipmentsPanel({companyId,initialDocumentNo='',onFinance}:{companyId:string;initialDocumentNo?:string;onFinance:()=>void}){
+  const directory=useErpPartners(companyId);
   const [filters,setFilters]=useState<ShipmentFilters>({from:'2000-01-01',to:erpToday(),search:initialDocumentNo,status:'ALL'});
   const [list,setList]=useState<ShipmentList|null>(null),[detail,setDetail]=useState<ShipmentDetail|null>(null),[selected,setSelected]=useState('');
   const [posting,setPosting]=useState(false),[stale,setStale]=useState(false);
@@ -48,7 +51,7 @@ export function ErpShipmentsPanel({companyId,initialDocumentNo='',onFinance}:{co
       <form className="erp-form-fields" onSubmit={e=>{e.preventDefault();if(posting)return;void run(async()=>{query.current={...filters};const epoch=++listEpoch.current;const r=await api.shipments(companyId,query.current);if(live.current&&listEpoch.current===epoch){setList(r);setSelected('');}});}}>
         <label className="wf-field"><span>출고 시작일</span><input className="wf-input" type="date" required value={filters.from} onChange={e=>setFilters(v=>({...v,from:e.target.value}))}/></label>
         <label className="wf-field"><span>출고 종료일</span><input className="wf-input" type="date" required value={filters.to} onChange={e=>setFilters(v=>({...v,to:e.target.value}))}/></label>
-        <label className="wf-field"><span>거래처명 또는 거래번호</span><input className="wf-input" maxLength={80} value={filters.search} onChange={e=>setFilters(v=>({...v,search:e.target.value}))}/></label>
+        <ErpPartnerPicker {...directory} filter label="거래처명 또는 거래번호" value={filters.partnerId||''} search={filters.search} onSearch={search=>setFilters(v=>({...v,search}))} onSelect={partnerId=>setFilters(v=>({...v,partnerId}))}/>
         <label className="wf-field"><span>품목명·코드</span><input className="wf-input" maxLength={80} value={filters.item||''} onChange={e=>setFilters(v=>({...v,item:e.target.value}))}/></label>
         <button className="wf-btn wf-btn-primary" disabled={busy||posting}>출고검색</button>
       </form>

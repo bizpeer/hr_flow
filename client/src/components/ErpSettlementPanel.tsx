@@ -1,9 +1,11 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
+import {reportPartners,type PartnerChoice} from './useErpPartners';
 import { useEffect, useRef, useState } from 'react';
 import { erpFinance as api, erpMoney as money, erpToday } from '../services/erpAccountService';
 import type { CollectionTarget, SettlementJob, SettlementReport } from '../services/erpAccountService';
 import { getErrorMessage } from '../utils/errors';
 
-export function ErpSettlementPanel({companyId,refreshKey,onCollect,onChanged}:{companyId:string;onChanged:()=>void;refreshKey:number;onCollect:(target:CollectionTarget)=>void}){
+export function ErpSettlementPanel({directory,companyId,refreshKey,onCollect,onChanged}:{directory:PartnerChoice[];companyId:string;onChanged:()=>void;refreshKey:number;onCollect:(target:CollectionTarget)=>void}){
   const [asOf,setAsOf]=useState(erpToday),[partner,setPartner]=useState('');
   const [report,setReport]=useState<SettlementReport|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [input,setInput]=useState({sourceId:'',date:erpToday(),notes:''});
@@ -42,7 +44,7 @@ export function ErpSettlementPanel({companyId,refreshKey,onCollect,onChanged}:{c
     <h2 className="wf-section-title">수금 배분</h2>
     <form onSubmit={e=>{e.preventDefault();void run(reload);}}><fieldset disabled={busy||!!input.sourceId} className="erp-form-fields">
       <label className="wf-field"><span>배분 조회 기준일</span><input className="wf-input" type="date" required value={asOf} onChange={e=>{setAsOf(e.target.value);setReport(null);}} /></label>
-      <label className="wf-field"><span>배분 조회 거래처</span><select className="wf-input" value={partner} onChange={e=>setPartner(e.target.value)}><option value="">전체 거래처</option>{partners.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+      <ErpPartnerPicker filter label="배분 조회 거래처" rows={reportPartners(partners,directory)} value={partner} onSelect={setPartner}/>
       <button className="wf-btn">수금 배분 조회</button>
     </fieldset></form>
     {report&&<>

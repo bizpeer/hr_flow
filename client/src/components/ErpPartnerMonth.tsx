@@ -1,3 +1,4 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
 import {Fragment, useEffect, useState} from 'react';
 import {erpFinance, erpMoney, erpToday} from '../services/erpAccountService';
 import type {PartnerMonth, PartnerMonthRow} from '../services/erpAccountService';
@@ -34,8 +35,11 @@ export function ErpPartnerMonth({companyId,refresh}:{companyId:string;refresh:nu
     return ()=>{live=false;};
   },[companyId,key,month,open,valid]);
   const current = state?.key===key && valid ? state : undefined;
-  const query = search.trim().toLowerCase();
-  const rows = current?.report?.rows.filter(r=>(r.code+' '+r.partnerName).toLowerCase().includes(query)) ?? [];
+  const [partner,setPartner]=useState('');
+  const choices=[...new Map((current?.report?.rows||[]).filter(r=>r.partnerId).map(r=>[r.partnerId,{id:r.partnerId,name:r.partnerName,code:r.code}])).values()];
+  const norm=(v:string)=>v.normalize('NFKC').toLowerCase().replace(/\s/g,'');
+  const query = norm(search);
+  const rows = current?.report?.rows.filter(r=>partner?r.partnerId===partner:norm(r.code+' '+r.partnerName).includes(query)) ?? [];
   const totals = new Map<string,Amounts>();
   for (const row of rows) {
     const total = totals.get(row.currency) ?? {openingPayable:0,importedPayable:0,paid:0,payable:0,supplierCredit:0,opening:0,imported:0,purchases:0,sales:0,receipts:0,outstanding:0,refund:0};
@@ -51,9 +55,8 @@ export function ErpPartnerMonth({companyId,refresh}:{companyId:string;refresh:nu
     {open && <>
       <div className="erp-actions" style={{marginBlock:16}}>
         <label>정산 월 <input className="wf-input" type="month" min="2000-01" max={today} value={month}
-          onChange={e=>{setMonth(e.target.value);select('');reload(v=>v+1);}}/></label>
-        <label>정산 거래처 검색 <input className="wf-input" type="search" placeholder="거래처명 또는 코드" value={search}
-          onChange={e=>{setSearch(e.target.value);select('');}}/></label>
+          onChange={e=>{setMonth(e.target.value);setPartner('');setSearch('');select('');reload(v=>v+1);}}/></label>
+        <ErpPartnerPicker filter label="정산 거래처 검색" rows={choices} value={partner} search={search} onSearch={setSearch} onSelect={id=>{setPartner(id);select('');}}/>
         <button type="button" className="wf-btn" disabled={!valid || !current} onClick={()=>{reload(v=>v+1);select('');}}>다시 조회</button>
       </div>
       {!valid ? <p role="alert">이번 달까지의 정산 월을 선택해 주세요.</p> :

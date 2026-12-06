@@ -1,3 +1,4 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
 import {Link} from 'react-router-dom';
 import {erpPath} from '../utils/erpNavigation';
 import {useEffect, useRef, useState} from 'react';
@@ -26,6 +27,7 @@ function summarize(rows:PartnerMonthRow[]) {
 
 export function ErpDashboardPayables({dashboard}:{dashboard:ErpDashboard}) {
   const dialog=useRef<HTMLDialogElement>(null);
+  const [partner,setPartner]=useState('');
   const [search,setSearch]=useState('');
   const [result,setResult]=useState<{source:ErpDashboard;summary?:ReturnType<typeof summarize>;error?:string}>();
   useEffect(()=>{
@@ -45,13 +47,14 @@ export function ErpDashboardPayables({dashboard}:{dashboard:ErpDashboard}) {
     if(seen.has(row.partnerName)&&seen.get(row.partnerName)!==row.partnerId)duplicateNames.add(row.partnerName);
     seen.set(row.partnerName,row.partnerId);
   }
-  const query=search.trim().toLowerCase();
-  const matches=due.filter(r=>(r.partnerName+' '+r.code).toLowerCase().includes(query));
+  const norm=(v:string)=>v.normalize('NFKC').toLowerCase().replace(/\s/g,'');
+  const query=norm(search);
+  const matches=due.filter(r=>partner?r.partnerId===partner:norm(r.partnerName+' '+r.code).includes(query));
   return <>
     <div className="ap-kpi">
       <div className="ap-heading">미지급금
         <button type="button" className="ap-detail" aria-haspopup="dialog"
-          onClick={()=>{setSearch('');dialog.current?.showModal();}}>{count}곳 · 상세</button>
+          onClick={()=>{setPartner('');setSearch('');dialog.current?.showModal();}}>{count}곳 · 상세</button>
       </div>
       <Link className="erp-balance-link ap-open" to={erpPath('suppliers')} state={{dashboardMonth:dashboard.month}} title="오늘 기준 미지급 대금 관리">
         {totals.map(([c,n])=><b key={c}>{amount(n,c)}</b>)}
@@ -66,7 +69,7 @@ export function ErpDashboardPayables({dashboard}:{dashboard:ErpDashboard}) {
       </div>
       <div className="ap-body">
         <div className="ap-note">{dashboard.asOf} 기준 · 부가세 포함 · 전체 {count}곳</div>
-        {count>10&&<input className="wf-input" type="search" aria-label="미지급 거래처 검색" placeholder="거래처명 또는 코드 검색" value={search} onChange={e=>setSearch(e.target.value)}/>}
+        <ErpPartnerPicker filter label="미지급 거래처 검색" rows={[...new Map(due.map(r=>[r.partnerId,{id:r.partnerId,name:r.partnerName,code:r.code}])).values()]} value={partner} search={search} onSearch={setSearch} onSelect={setPartner}/>
         {!matches.length&&<div role="status">{due.length?'일치하는 거래처가 없습니다.':'남은 미지급금이 없습니다.'}</div>}
         {matches.map(r=><section className="ap-row" key={JSON.stringify([r.partnerId,r.currency])}>
           <div className="ap-heading"><h4>{r.partnerName} {duplicateNames.has(r.partnerName)&&r.code}</h4><b>{amount(r.payable,r.currency)}</b></div>

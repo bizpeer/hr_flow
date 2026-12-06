@@ -1,3 +1,4 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
 import {ErpDecimalInput} from './ErpDecimalInput';
 import {useEffect,useRef,useState} from 'react';
 import {erpFinance,erpMoney,erpToday} from '../services/erpAccountService';
@@ -115,9 +116,7 @@ export function ErpSuppliers({companyId}:{companyId:string}) {
         <div className="erp-form-fields" onChange={()=>setLimit(50)}>
           <label className="wf-field">지급 시작일<input className="wf-input" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
           <label className="wf-field">지급 종료일<input className="wf-input" type="date" value={to} onChange={e=>setTo(e.target.value)}/></label>
-          <label className="wf-field">지급 거래처<select className="wf-input" value={partner} onChange={e=>setPartner(e.target.value)}>
-            <option value="">전체 거래처</option>{suppliers.map(r=><option key={r.partnerId} value={r.partnerId}>{r.partnerName} · {r.code}</option>)}
-          </select></label>
+          <ErpPartnerPicker filter label="지급 거래처" rows={suppliers.map(r=>({id:r.partnerId,name:r.partnerName,code:r.code}))} value={partner} onSelect={setPartner}/>
           <div className="erp-actions"><button className="wf-btn" onClick={()=>{setFrom('');setTo(erpToday());setPartner('');setLimit(50);}}>전체 조회</button></div>
         </div>
         <p className="wf-muted">완납 거래처와 입고 시 지급한 금액도 포함합니다. 기초 이관·환급·취소된 지급은 제외합니다.</p>
@@ -133,9 +132,7 @@ export function ErpSuppliers({companyId}:{companyId:string}) {
           {credits.map(r=><p key={keyOf(r)}>{r.partnerName} · {money(-r.balance,r.currency)} <button className="wf-btn" disabled={busy||!!selected||!r.snapshot} onClick={()=>start(r)}>환급 수령 등록</button></p>)}
         </details>}
         <details><summary>정정·취소 및 전체 처리 이력</summary>
-          <label className="wf-field">정정 거래처·통화<select className="wf-input" value={auditKey} onChange={e=>setAuditKey(e.target.value)}>
-            <option value="">선택</option>{rows.filter(r=>r.history.length).map(r=><option key={keyOf(r)} value={keyOf(r)}>{r.partnerName} · {r.code} · {unit(r.currency)}</option>)}
-          </select></label>
+          <ErpPartnerPicker optional label="정정 거래처·통화" rows={rows.filter(r=>r.history.length).map(r=>({id:keyOf(r),name:r.partnerName+' · '+unit(r.currency),code:r.code}))} value={auditKey} onSelect={setAuditKey}/>
           {audit&&<div className="erp-table-scroll"><table className="erp-table" aria-label="전체 처리 이력">
             <thead><tr><th>처리일</th><th>구분</th><th>금액</th><th>거래번호·방법·메모</th><th>정정</th></tr></thead>
             <tbody>{audit.history.map(h=><tr key={h.id}><td>{h.date}</td><td>{names[h.type]}</td><td>{money(h.openingMinor||h.paidMinor,audit.currency)}</td>
@@ -170,9 +167,7 @@ function OpeningEntry({companyId,report,busy,onBusy,onSaved}:{companyId:string;r
       <fieldset disabled={busy} style={{border:0,padding:0,minWidth:0}}>
         <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))',gap:12}}
           onChange={()=>{confirm(false);setError('');attempt.current=crypto.randomUUID();}}>
-          <label className="wf-field">기초 미지급 거래처<select className="wf-input" required value={id} onChange={e=>setId(e.target.value)}>
-            <option value="">거래처 선택</option>{report.partnersForOpening?.map(p=><option key={p.id} value={p.id}>{p.name} · {p.code}</option>)}
-          </select></label>
+          <ErpPartnerPicker label="기초 미지급 거래처" rows={report.partnersForOpening||[]} value={id} onSelect={setId}/>
           <label className="wf-field">미지급 이관 기준일<input className="wf-input" type="date" required min="2000-01-01" max={report.asOf} value={date} onChange={e=>setDate(e.target.value)}/></label>
           <label className="wf-field">이관 통화<select className="wf-input" value={currency} onChange={e=>setCurrency(e.target.value)}>{['KRW','USD','EUR','JPY','CNY'].map(c=><option key={c}>{c}</option>)}</select></label>
           <label className="wf-field">기초 미지급잔액<ErpDecimalInput className="wf-input" inputMode="decimal" required value={amount} onValue={raw =>setAmount(raw)}/></label>

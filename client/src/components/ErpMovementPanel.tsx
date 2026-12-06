@@ -349,7 +349,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
             <div className="erp-form-fields" style={{ marginBottom: '14px' }}>
               <label className="wf-field"><span>거래일 *</span><input ref={node => { controls.current.date = node; }} className="wf-input" type="date" required value={date} onChange={e => { changed(); setDate(e.target.value); }} /></label>
               <label className="wf-field"><span>{direction} 창고 *</span><select ref={node => { controls.current.warehouseId = node; }} className="wf-input" required value={warehouseId} onChange={e => { changed(); setWarehouseId(e.target.value); }}><option value="">창고 선택</option>{warehouses.filter(row => row.active).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
-              <ErpPartnerPicker rows={partners.filter(row=>row.active&&(direction!=='출고'||row.type!=='SUPPLIER'))}
+              <ErpPartnerPicker allowNew rows={partners.filter(row=>row.active&&(direction!=='출고'||row.type!=='SUPPLIER'))}
                 value={partnerId} onSelect={selectPartner} input={node=>{controls.current.partnerId=node;}}
                 more={!!cursors.partners} loading={searchPartners} loadMore={()=>setSearchPartners(true)}/>
               {direction === '출고' && (
@@ -549,7 +549,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
             <fieldset className="erp-form-fields" disabled={busy || done}>
               <label className="wf-field"><span>거래일 *</span><input ref={node => { controls.current.date = node; }} className="wf-input" type="date" required value={date} onChange={e => { changed(); setDate(e.target.value); }} /></label>
               <label className="wf-field"><span>{direction} 창고 *</span><select ref={node => { controls.current.warehouseId = node; }} className="wf-input" required value={warehouseId} onChange={e => { changed(); setWarehouseId(e.target.value); }}><option value="">창고 선택</option>{warehouses.filter(row => row.active).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
-              <ErpPartnerPicker rows={partners.filter(row=>row.active&&(direction!=='출고'||row.type!=='SUPPLIER'))}
+              <ErpPartnerPicker allowNew rows={partners.filter(row=>row.active&&(direction!=='출고'||row.type!=='SUPPLIER'))}
                 value={partnerId} onSelect={selectPartner} input={node=>{controls.current.partnerId=node;}}
                 more={!!cursors.partners} loading={searchPartners} loadMore={()=>setSearchPartners(true)}/>
               {direction === '입고' && <label className="wf-field"><span>금액 기준 (단가·총액 공통) *</span><select aria-label="금액 기준" className="wf-input" value={priceBasis} onChange={e => { changed(); setPriceBasis(e.target.value); }}><option>세금별도</option><option>세금포함</option></select></label>}

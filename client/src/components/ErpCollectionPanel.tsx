@@ -1,3 +1,4 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
 import {ErpDecimalInput} from './ErpDecimalInput';
 import {useEffect,useId,useRef,useState} from 'react';
 import {erpFinance as api,erpToday,erpMoney as money,erpChoices} from '../services/erpAccountService';
@@ -59,7 +60,7 @@ export function ErpCollectionPanel({companyId,target={},onSaved,onDocument}:{com
     {!done&&stale&&<p role={dateLoading?'status':'alert'} className="erp-notice">{dateLoading?'반영일에 맞는 잔액을 조회하고 있습니다.':'반영일과 잔액 조회일이 다릅니다. 날짜를 확인하거나 ‘최신 잔액·수금 조회’를 눌러 주세요.'} 입력한 입금액과 메모는 유지됩니다.{dateError&&` ${dateError}`}</p>}
     {!done&&<form onSubmit={e=>{e.preventDefault();void run(async()=>{if(stale)throw new Error('반영일에 맞는 최신 잔액을 먼저 조회해 주세요.');const r=await api.previewCollection(companyId,attempt.current,request());if(live.current){setJob(r.job);setConfirmed(false);}});}}>
       <fieldset className="erp-form-fields" disabled={busy||done}>
-        <label className="wf-field"><span>수금 거래처 *</span><select ref={node=>{controls.current.partnerId=node;}} aria-label="수금 거래처" required className="wf-input" value={input.partnerId} onChange={e=>{change({partnerId:e.target.value,receiptId:'',lines:[],amount:'',reference:'',notes:'',confirmDistinct:false});setNotice('거래처를 변경하여 입금액·참조번호·메모·배분을 비웠습니다.');}}><option value="">거래처 선택</option>{partners.filter(p=>p.active).map(p=><option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}</select></label>
+        <ErpPartnerPicker label="수금 거래처" requiredMark input={node=>{controls.current.partnerId=node;}} rows={partners.filter(p=>p.active)} value={input.partnerId} onSelect={partnerId=>{change({partnerId,receiptId:'',lines:[],amount:'',reference:'',notes:'',confirmDistinct:false});setNotice('거래처를 변경하여 입금액·참조번호·메모·배분을 비웠습니다.');}}/>
         <label className="wf-field"><span>수금 통화</span><select aria-label="수금 통화" className="wf-input" value={input.currency} onChange={e=>{change({currency:e.target.value,receiptId:'',lines:[],amount:'',reference:'',notes:'',confirmDistinct:false});setNotice('통화를 변경하여 입금액·참조번호·메모·배분을 비웠습니다.');}}>{['KRW','USD','EUR','JPY','CNY'].map(c=><option key={c}>{c}</option>)}</select></label>
         <p className="erp-form-wide">거래처 미수잔액 {money(done?job.summary.after:group?.balance||0,input.currency)} · 미배분 순수금 {money(done?job.summary.unallocatedAfter:group?.unallocated||0,input.currency)} {input.currency}</p>
         <label className="wf-field"><span>수금 방식</span><select aria-label="수금 방식" className="wf-input" value={input.mode} onChange={e=>change({mode:e.target.value as CollectionInput['mode'],confirmDistinct:false,receiptId:''})}><option value="NEW">새 입금 등록</option><option value="EXISTING">기존 수금 재사용</option></select></label>

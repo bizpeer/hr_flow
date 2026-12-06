@@ -66,6 +66,9 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     const [row]=await post('입고',[line('PART','1','1000000')]);
     const input={type:'PURCHASE_RETURN',sourceId:row.id,target:{expected:'1',quantity:'1',price:'1500000'},date:'2026-11-12',reason:'단가 정정'};
     const preview=async id=>(await corrections(req({action:'preview',id,input}))).correction;
+    const byPartner=async partnerId=>(await corrections(req({action:'purchases',filters:{from:'2000-01-01',to:'2026-11-12',partnerId}}))).rows;
+    assert.equal((await byPartner('buyer')).length,1);
+    assert.equal((await byPartner('owner')).length,0);
     const first=await preview('before-payment');
     assert.deepEqual(first.comparison.net,[1000000,1500000]);
     assert.deepEqual(first.comparison.tax,[100000,150000]);
@@ -136,6 +139,8 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     const latest=await finance(req({...query,recent:true}));
     assert.deepEqual(latest.rows.map(d=>d.documentNo),ids.slice(1).reverse().map(r=>r.documentNo));
     assert.equal((await finance(req(query))).total,4);
+    assert.equal((await finance(req({...query,partnerId:'buyer'}))).total,4);
+    assert.equal((await finance(req({...query,partnerId:'owner'}))).total,0);
     const doc=latest.rows[0];
     for(const [index,row] of (await finance(req(query))).rows.entries())
       await paidCommit(await paidPreview(row.id,{amount:'110',reference:'paid-'+index}));

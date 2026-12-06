@@ -1,3 +1,4 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
 import { useEffect, useRef, useState } from 'react';
 import { erpChoices } from '../services/erpAccountService';
 import { erpLedgerService, erpScope } from '../services/erpLedgerService';
@@ -14,7 +15,6 @@ export function ErpPartnerReport({companyId}:{companyId:string}) {
   const [partners,setPartners] = useState<ErpRecord[]>([]);
   const [filters,setFilters] = useState<PartnerFilters>({from:'',to:'',partnerId:'',direction:''});
   const [range,setRange] = useState({from:'',to:''});
-  const [search,setSearch] = useState('');
   const [result,setResult] = useState<(PartnerResult & {groups:ReturnType<typeof groupTrades>}) | null>(null);
   const [page,setPage] = useState(0);
   const [busy,setBusy] = useState(true), [error,setError] = useState('');
@@ -59,11 +59,7 @@ export function ErpPartnerReport({companyId}:{companyId:string}) {
     <p className="erp-form-note">처음에는 전체 거래처와 전체 장부 기간을 표시합니다. 검색 후 목록에서 거래처를 선택하세요.</p>
     <form onSubmit={e=>{e.preventDefault();void run(false);}}>
       <fieldset className="erp-form-fields" disabled={busy || !range.from}>
-        <label className="wf-field">거래처 검색<input className="wf-input" placeholder="거래처명 또는 코드" value={search} onChange={e=>{setSearch(e.target.value);change({partnerId:''});}} /></label>
-        <label className="wf-field">조회 거래처<select className="wf-input" value={filters.partnerId} onChange={e=>change({partnerId:e.target.value})}>
-          <option value="">전체 거래처</option>
-          {partners.filter(p=>label(p).toLowerCase().includes(search.trim().toLowerCase())).map(p=><option key={p.id} value={p.id}>{label(p)}</option>)}
-        </select></label>
+        <ErpPartnerPicker filter rows={partners} value={filters.partnerId} onSelect={partnerId=>change({partnerId})}/>
         <label className="wf-field">입출고 구분<select className="wf-input" value={filters.direction} onChange={e=>change({direction:e.target.value})}>
           <option value="">입고·출고 전체</option><option>입고</option><option>출고</option>
         </select></label>
@@ -71,11 +67,10 @@ export function ErpPartnerReport({companyId}:{companyId:string}) {
         <label className="wf-field">거래 종료일<input className="wf-input" type="date" required min={filters.from} value={filters.to} onChange={e=>change({to:e.target.value})}/></label>
         <div className="erp-actions">
           <button className="wf-btn" type="button" onClick={()=>change(range)}>전체 기간</button>
-          <button className="wf-btn wf-btn-primary" disabled={!!search.trim()&&!selected}>입출고 조회</button>
+          <button className="wf-btn wf-btn-primary">입출고 조회</button>
         </div>
       </fieldset>
     </form>
-    {search.trim()&&!selected&&<p className="erp-form-note">조회 거래처를 선택하거나 검색어를 지우면 전체 거래처를 조회할 수 있습니다.</p>}
     {busy&&<p role="status">자료를 확인하고 있습니다.</p>}
     {error&&<p className="erp-error" role="alert">{error}</p>}
     {!busy&&!error&&!range.from&&<p>등록된 장부가 없습니다.</p>}

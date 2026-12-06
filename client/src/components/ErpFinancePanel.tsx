@@ -1,3 +1,5 @@
+import {ErpPartnerPicker} from './ErpPartnerPicker';
+import {reportPartners,useErpPartners} from './useErpPartners';
 import {ErpDecimalInput} from './ErpDecimalInput';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { erpFinance as api, erpMoney, erpToday } from '../services/erpAccountService';
@@ -83,6 +85,7 @@ export function ErpFinancePanel({companyId,onDocument}:{companyId:string;onDocum
     setDebt(null);setNotice(message);setError('');setReport(null);setVersion(v=>v+1);
   }
   const rows=report?outstanding(report):[], history=report?deposits(report):[];
+  const directory=useErpPartners(companyId);
   const names=new Map<string,string>();
   for(const r of [...history,...rows])if(!names.has(r.partnerId))names.set(r.partnerId,r.partnerName);
   const invalid=!!to&&from>to;
@@ -104,9 +107,7 @@ export function ErpFinancePanel({companyId,onDocument}:{companyId:string;onDocum
         <div className="erp-form-fields">
           <label className="wf-field">입금 시작일<input className="wf-input" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
           <label className="wf-field">입금 종료일<input className="wf-input" type="date" value={to} onChange={e=>setTo(e.target.value)}/></label>
-          <label className="wf-field">입금 거래처<select className="wf-input" value={partner} onChange={e=>setPartner(e.target.value)}>
-            <option value="">전체 거래처</option>{[...names].sort((a,b)=>a[1].localeCompare(b[1],'ko')).map(([id,name])=><option key={id} value={id}>{name}</option>)}
-          </select></label>
+          <ErpPartnerPicker filter label="입금 거래처" rows={reportPartners(names,directory.rows)} loading={directory.loading} error={directory.error} value={partner} onSelect={setPartner}/>
           <div className="erp-actions"><button className="wf-btn" onClick={()=>{setFrom('');setTo(erpToday());setPartner('');}}>전체 조회</button></div>
         </div>
         <p className="wf-muted">실제 입금일 기준입니다. 완납한 거래처도 조회되며 즉시수금 출고와 취소된 입금은 제외합니다.</p>
