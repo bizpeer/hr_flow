@@ -72,10 +72,10 @@ export function ErpCorrectionPanel({ companyId, type: initialType, fullReturn=fa
       <label className="wf-field"><span>처리일</span><input className="wf-input" type="date" value={date} min="2000-01-01" max="2099-12-31" onChange={e=>{setDate(e.target.value);changed();}} /></label>
       {fullReturn&&<p className="erp-notice">전체 반품 · 이 문서의 모든 품목에서 이미 반품한 수량을 제외하고 처리합니다.</p>}{trade&&<>
         <p className="erp-form-wide">현재 {number(trade.remaining)} {source?.unit} · 단가 {number(trade.price)}{trade.currency==='KRW'?'원':' '+trade.currency} ({trade.taxType==='면세'?'면세':trade.priceBasis}). 줄인 수량은 반품으로 처리하며 0을 입력하면 이 품목의 남은 거래를 전부 취소합니다. 이미 지급·수금한 돈은 실제 환급·환불 시 별도로 기록하세요.</p>
-        <label className="wf-field">변경 후 수량<ErpDecimalInput className="wf-input" value={quantity} onValue={v=>{setQuantity}(v);changed();}}/></label>
-        <label className="wf-field">변경 후 단가<ErpDecimalInput className="wf-input" value={price} onValue={v=>{setPrice}(v);changed();}}/></label>
+        <label className="wf-field">변경 후 수량<ErpDecimalInput className="wf-input" value={quantity} onValue={v=>{setQuantity(v);changed();}}/></label>
+        <label className="wf-field">변경 후 단가<ErpDecimalInput className="wf-input" value={price} onValue={v=>{setPrice(v);changed();}}/></label>
         <button type="button" className="wf-btn" onClick={()=>{setQuantity('0');changed();}}>이 품목 삭제 (수량 0)</button>
-      </>}{!trade&&!fullReturn&&type!=='CANCEL'&&type!=='VALUE'&&<label className="wf-field"><span>{type==='COUNT'?'실사 후 총수량':'반품 수량'}</span><ErpDecimalInput className="wf-input" value={quantity} onValue={v=>{setQuantity}(v);changed();}} /></label>}
+      </>}{!trade&&!fullReturn&&type!=='CANCEL'&&type!=='VALUE'&&<label className="wf-field"><span>{type==='COUNT'?'실사 후 총수량':'반품 수량'}</span><ErpDecimalInput className="wf-input" value={quantity} onValue={v=>{setQuantity(v);changed();}} /></label>}
       {adjusting&&<label className="wf-field"><span>{type==='COUNT'?'수량 증가분 재고금액 (원)':'조정 후 총 장부금액 (원)'}</span><ErpDecimalInput className="wf-input" value={value} onValue={v=>{setValue(v);changed();}} placeholder={type==='COUNT'?'수량 감소 시 비워 두세요':''} /></label>}
       <label className="wf-field erp-form-wide"><span>처리 사유</span><textarea className="wf-input" rows={3} maxLength={500} value={reason} onChange={e=>{setReason(e.target.value);changed();}} placeholder="사유를 3자 이상 입력하세요." /></label>
     </fieldset>
