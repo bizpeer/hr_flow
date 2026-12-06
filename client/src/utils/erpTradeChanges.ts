@@ -16,6 +16,8 @@ export function tradeChanges(data:TradeComparison,rows:CorrectionRow[]){
     if(same){same.labels.push(label);return;}
     changes.push({labels:[label],before:a,after:b,delta:(after>before?'+':'−')+show(Math.abs(after-before)),direction:Math.sign(after-before)});
   }
+  if(data.outstanding)add('연결 거래 미반환 수량',...data.outstanding,' '+data.unit,10000);
+  if(data.repayment)add('입고로 반환한 차용 수량',...data.repayment,' '+data.unit,10000);
   add('거래 수량',...data.quantity,' '+data.unit,10000);
   add('단가',...data.price,currency,10000);
   add('공급가액',...data.net,currency,data.scale);

@@ -115,7 +115,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
         const page=await erpService.list(companyId,kind,'','name');
         // Include recently registered partners beyond the first alphabetical page.
         // Keep manual pagination available for very large directories.
-        while(kind==='partners'&&page.nextCursor&&page.records.length<500){
+        while((kind==='warehouses'||kind==='partners'&&page.records.length<500)&&page.nextCursor){
           const next=await erpService.list(companyId,kind,'','name',page.nextCursor);
           page.records.push(...next.records);
           page.nextCursor=next.nextCursor;
@@ -178,6 +178,27 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
     return priceBasis === '세금포함' ? 'INCLUDED' : 'EXCLUDED';
   };
 
+  const [autoBorrow,setAutoBorrow]=useState(false);
+  const available=(line:Line)=>lots.filter(l=>!l.cancelled&&l.itemId===line.itemId&&l.warehouseId===warehouseId&&l.ownerPartnerId!==partnerId&&l.availableQuantityScaled>0);
+  function chosenLot(line:Line){
+    const choices=available(line);
+    return choices.length===1?choices[0]:choices.find(l=>l.id===line.custodyLotId);
+  }
+  const warehousePicker=<><label className="wf-field"><span>{direction} 창고 *</span><select ref={node=>{controls.current.warehouseId=node;}} className="wf-input" required value={autoBorrow?'held:'+warehouseId:warehouseId} onChange={e=>{
+      changed();const held=e.target.value.startsWith('held:');setAutoBorrow(held);setWarehouseId(held?e.target.value.slice(5):e.target.value);
+      setLines(old=>old.map(l=>({...l,fulfillment:held||autoBorrow?'DIRECT':l.fulfillment,custodyLotId:'',borrowValue:''})));
+    }}><option value="">창고 선택</option>{warehouses.filter(r=>r.active).map(r=><option key={r.id} value={r.id}>{r.code} · {r.name}</option>)}
+      {direction==='출고'&&isAdmin&&warehouses.filter(r=>r.active).map(r=><option key={'held:'+r.id} value={'held:'+r.id}>보관·차용창고 · {r.name}</option>)}
+    </select></label>
+    {autoBorrow&&<div className="erp-form-wide erp-notice"><strong>고객 보관품 차용 출고</strong><p>연결된 원출고 원가로 차용합니다. 보관 거래가 여러 건이면 소유 거래처와 출고번호를 확인해 선택하세요.</p>
+      {lines.map((line,i)=>{
+        const choices=available(line),chosen=chosenLot(line);
+        return line.itemId?<div key={line.key}><label className="wf-field">{i+1}번 {line.name} · 차용할 판매 거래
+          <select required className="wf-input" value={chosen?.id||''} onChange={e=>edit(i,{custodyLotId:e.target.value,borrowValue:''})}>
+            <option value="">{choices.length?'보관 거래 선택':'다른 거래처의 차용 가능 재고가 없습니다'}</option>
+            {choices.map(l=><option key={l.id} value={l.id}>{l.ownerName} · {l.reference} · {l.date} · 가능 {number(l.availableQuantityScaled/10000)}</option>)}
+          </select></label>{chosen&&!chosen.sourceMovementId&&<span>원출고 연결이 없는 과거 보관품입니다. 이번 차용 전체 평가금액 (원) *<ErpDecimalInput className="wf-input" aria-label={(i+1)+'번 차용 평가금액'} required min={0} step={1} value={line.borrowValue||''} onValue={borrowValue=>edit(i,{borrowValue})}/></span>}</div>:null;
+      })}</div>}</>;
   function buildMovement(): ManualMovement {
     if (lines.some(line => !line.itemId)) throw new Error(`${direction}할 품목을 목록에서 선택${direction === '입고' ? '하거나 신규 품목 등록을 선택' : ''}해 주세요.`);
     if (direction === '출고' && !paymentStatus) throw new Error('외상출고 또는 입금완료 후 출고를 선택해 주세요.');
@@ -186,11 +207,17 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
       if (invalid >= 0) throw new Error(`${invalid + 1}번 품목의 수량과 단가를 확인해 주세요. 수량은 0보다 크게, 단가는 0 이상으로 소수점 네 자리까지 입력할 수 있습니다.`);
     }
     if(direction==='입고' && purchaseStatus==='PAID' && !paidConfirmed) throw new Error('입고일에 전액 지급했는지 확인해 주세요.');
+    const postingLines=autoBorrow?lines.map((line,i)=>{
+      const lot=chosenLot(line);
+      if(!lot)throw new Error((i+1)+'번 품목의 차용할 판매 거래를 선택하세요.');
+      if(!lot.sourceMovementId&&!line.borrowValue?.trim())throw new Error('원출고 연결이 없는 보관품의 차용 평가금액을 입력하세요.');
+      return {...line,fulfillment:'BORROW' as const,custodyLotId:lot.id,borrowValue:lot.sourceMovementId?'SOURCE':line.borrowValue};
+    }):lines;
     const movement: ManualMovement = {
       ...(direction==='입고'?{purchasePayment:purchaseStatus==='PAID'?{status:'PAID' as const,method:purchaseMethod,confirmed:paidConfirmed}:{status:'CREDIT' as const}}:{}),
       direction, date, warehouseId, ...(partnerId === 'NEW' ? { partner: newPartner } : { partnerId }), currency, exchangeRate, priceBasis,
       ...(direction === '출고' ? { payment: paymentStatus === 'PAID' ? { status: 'PAID', ...paymentOptions } : { status: 'CREDIT' } } : {}),
-      lines: lines.map(({ code, name, specification, unit, taxType, quantity, price, notes, fulfillment, custodyLotId, borrowValue, amountMode, totalAmount, vatMode }) => ({
+      lines: postingLines.map(({ code, name, specification, unit, taxType, quantity, price, notes, fulfillment, custodyLotId, borrowValue, amountMode, totalAmount, vatMode }) => ({
         code, name, specification, unit, taxType, quantity, price: amountMode === 'TOTAL' ? '' : price, ...(amountMode === 'TOTAL' ? { amountMode, totalAmount } : {}),
         notes, ...(direction === '출고' ? { vatMode: resolveVatMode({ taxType, vatMode }) } : {}), fulfillment: fulfillment || 'DIRECT', ...(fulfillment === 'BORROW' ? { custodyLotId, borrowValue } : {})
       })),
@@ -219,6 +246,10 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
       return;
     }
     const { rows, payment } = previewResult.import.preview;
+    if(autoBorrow){
+      setJob(previewResult.import);setConfirmed(false);
+      setError('차용 출고 원가와 수량을 미리보기에서 확인하고 확정해 주세요.');return;
+    }
     if(rows.some(row=>row.repaidQuantity)){
       setJob(previewResult.import);setConfirmed(false);
       setError('입고와 함께 차용이 자동 반환됩니다. 아래에서 반환 수량을 확인하고 확정해 주세요.');
@@ -348,7 +379,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
           <fieldset disabled={busy || done} style={{ border: 0, padding: 0, margin: 0 }}>
             <div className="erp-form-fields" style={{ marginBottom: '14px' }}>
               <label className="wf-field"><span>거래일 *</span><input ref={node => { controls.current.date = node; }} className="wf-input" type="date" required value={date} onChange={e => { changed(); setDate(e.target.value); }} /></label>
-              <label className="wf-field"><span>{direction} 창고 *</span><select ref={node => { controls.current.warehouseId = node; }} className="wf-input" required value={warehouseId} onChange={e => { changed(); setWarehouseId(e.target.value); }}><option value="">창고 선택</option>{warehouses.filter(row => row.active).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
+              {warehousePicker}
               <ErpPartnerPicker allowNew rows={partners.filter(row=>row.active&&(direction!=='출고'||row.type!=='SUPPLIER'))}
                 value={partnerId} onSelect={selectPartner} input={node=>{controls.current.partnerId=node;}}
                 more={!!cursors.partners} loading={searchPartners} loadMore={()=>setSearchPartners(true)}/>
@@ -548,7 +579,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
           <>
             <fieldset className="erp-form-fields" disabled={busy || done}>
               <label className="wf-field"><span>거래일 *</span><input ref={node => { controls.current.date = node; }} className="wf-input" type="date" required value={date} onChange={e => { changed(); setDate(e.target.value); }} /></label>
-              <label className="wf-field"><span>{direction} 창고 *</span><select ref={node => { controls.current.warehouseId = node; }} className="wf-input" required value={warehouseId} onChange={e => { changed(); setWarehouseId(e.target.value); }}><option value="">창고 선택</option>{warehouses.filter(row => row.active).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
+              {warehousePicker}
               <ErpPartnerPicker allowNew rows={partners.filter(row=>row.active&&(direction!=='출고'||row.type!=='SUPPLIER'))}
                 value={partnerId} onSelect={selectPartner} input={node=>{controls.current.partnerId=node;}}
                 more={!!cursors.partners} loading={searchPartners} loadMore={()=>setSearchPartners(true)}/>
@@ -567,7 +598,7 @@ export function ErpMovementPanel({ companyId, direction, initialItem, onInventor
               {direction === '출고' && <label className="wf-field"><span>금액 입력방식</span><select aria-label={`${index + 1}번 금액 입력방식`} className="wf-input" value={line.amountMode || 'UNIT'} onChange={e => edit(index, { amountMode: e.target.value as 'UNIT' | 'TOTAL' })}><option value="UNIT">판매단가 × 수량</option><option value="TOTAL">총출고금액 직접 입력</option></select><small>방식을 바꿔도 입력값을 보관하며 현재 선택한 방식만 반영합니다.</small></label>}
               {direction === '출고' && line.amountMode === 'TOTAL' ? <label className="wf-field"><span>총출고금액 ({currency} · {line.vatMode === 'INCLUDED' ? '포함' : line.vatMode === 'EXEMPT' ? '면세' : line.vatMode === 'ZERO' ? '영세' : '부가세별도'}) *</span><ErpDecimalInput aria-label={`${index + 1}번 총출고금액`} className="wf-input" required inputMode="decimal" value={line.totalAmount || ''} onValue={v => edit(index, { totalAmount: v })} /><small>이 품목 행 전체 수량의 {line.vatMode === 'INCLUDED' ? '부가세 포함 합계' : '공급가액 합계'}입니다. 문서 전체 합계는 미리보기에서 확인하세요.</small></label> : <label className="wf-field"><span>{direction === '입고' ? '신규 입고단가' : '판매단가'} ({currency}) *</span><ErpDecimalInput className="wf-input" required inputMode="decimal" value={line.price} onValue={v => edit(index, { price: v })} /></label>}
               {direction === '출고' ? <label className="wf-field"><span>판매단가 부가세 구분 *</span><select aria-label={`${index + 1}번 판매단가 부가세 구분`} className="wf-input" value={line.vatMode || 'EXCLUDED'} onChange={e => edit(index, { vatMode: e.target.value as ManualLine['vatMode'] })}><option value="INCLUDED">포함</option><option value="EXCLUDED">부가세별도</option><option value="EXEMPT">면세</option>{line.vatMode === 'ZERO' && <option value="ZERO">영세 (기존 품목)</option>}</select><small>부가세별도는 공급가액에 부가세 10%를 더해 매출액을 계산합니다.</small></label> : <label className="wf-field"><span>부가세 구분</span><select className="wf-input" value={line.taxType} onChange={e => edit(index, { taxType: e.target.value })}><option>과세</option><option>영세</option><option>면세</option></select></label>}
-              {direction === '출고' && <><label className="wf-field"><span>출고 방식</span><select className="wf-input" value={line.fulfillment || 'DIRECT'} onChange={e => edit(index, { fulfillment: e.target.value as ManualLine['fulfillment'], custodyLotId: '', borrowValue: '' })}><option value="DIRECT">회사 재고 직접 출고</option>{isAdmin && items.find(i => i.id === line.itemId)?.itemType !== 'BUNDLE' && <><option value="HOLD">판매 후 보관 (거래처 소유)</option><option value="BORROW">보관품 차용 판매</option></>}</select></label>{line.fulfillment === 'BORROW' && <><label className="wf-field"><span>차용할 보관품 *</span><select className="wf-input" required value={line.custodyLotId || ''} onChange={e => edit(index, { custodyLotId: e.target.value })}><option value="">소유자·보관품 선택</option>{lots.filter(l => l.itemId === line.itemId && l.warehouseId === warehouseId && l.ownerPartnerId !== partnerId && l.availableQuantityScaled > 0).map(l => <option key={l.id} value={l.id}>{l.ownerName} · {number(l.availableQuantityScaled / 10000)} · {l.reference}</option>)}</select></label><label className="wf-field"><span>이번 차용 전체 평가금액 (원) *</span><ErpDecimalInput className="wf-input" required inputMode="numeric" value={line.borrowValue || ''} onValue={v => edit(index, { borrowValue: v })} /></label><p className="wf-muted erp-form-wide">차용 평가금액을 매출원가로 기록하고 미반환 의무를 남깁니다. 현물 반환 시 실제 원가와의 차이를 정산합니다. 회사 재고자산은 차감하지 않습니다.</p></>}</>}
+              {direction === '출고' && !autoBorrow && <><label className="wf-field"><span>출고 방식</span><select className="wf-input" value={line.fulfillment || 'DIRECT'} onChange={e => edit(index, { fulfillment: e.target.value as ManualLine['fulfillment'], custodyLotId: '', borrowValue: '' })}><option value="DIRECT">회사 재고 직접 출고</option>{isAdmin && items.find(i => i.id === line.itemId)?.itemType !== 'BUNDLE' && <><option value="HOLD">판매 후 보관 (거래처 소유)</option><option value="BORROW">보관품 차용 판매</option></>}</select></label>{line.fulfillment === 'BORROW' && <><label className="wf-field"><span>차용할 보관품 *</span><select className="wf-input" required value={line.custodyLotId || ''} onChange={e => edit(index, { custodyLotId: e.target.value })}><option value="">소유자·보관품 선택</option>{lots.filter(l => l.itemId === line.itemId && l.warehouseId === warehouseId && l.ownerPartnerId !== partnerId && l.availableQuantityScaled > 0).map(l => <option key={l.id} value={l.id}>{l.ownerName} · {number(l.availableQuantityScaled / 10000)} · {l.reference}</option>)}</select></label><label className="wf-field"><span>이번 차용 전체 평가금액 (원) *</span><ErpDecimalInput className="wf-input" required inputMode="numeric" value={line.borrowValue || ''} onValue={v => edit(index, { borrowValue: v })} /></label><p className="wf-muted erp-form-wide">차용 평가금액을 매출원가로 기록하고 미반환 의무를 남깁니다. 현물 반환 시 실제 원가와의 차이를 정산합니다. 회사 재고자산은 차감하지 않습니다.</p></>}</>}
               <label className="wf-field"><span>비고 (무상 거래는 사유 필수)</span><input className="wf-input" maxLength={500} value={line.notes} onChange={e => edit(index, { notes: e.target.value })} /></label>
               {!done && direction === '출고' && items.find(item => item.id === line.itemId)?.itemType === 'BUNDLE' && <ErpBundleEstimate companyId={companyId} warehouseId={warehouseId} quantity={line.quantity} components={(items.find(item => item.id === line.itemId)?.components || []).map(c => ({ itemId: c.itemId, quantity: String(c.quantityScaled / 10000) }))} />}
               <div className="erp-actions erp-form-wide">{line.itemId && line.itemId !== 'NEW' && items.find(item => item.id === line.itemId)?.itemType !== 'BUNDLE' && <button type="button" className="wf-btn" aria-pressed={active === index} onClick={() => setActive(index)}>이 품목 재고·단가 비교</button>}{lines.length > 1 && <button type="button" className="wf-btn" onClick={() => { changed(); setLines(current => current.filter((_, i) => i !== index)); setActive(0); }}>행 삭제</button>}</div>

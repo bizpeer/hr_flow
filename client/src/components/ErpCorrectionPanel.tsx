@@ -1,3 +1,4 @@
+import {erpCustody,type CustodyList} from '../services/erpAccountService';
 import {ErpDecimalInput} from './ErpDecimalInput';
 import {ErpTradeChanges} from './ErpTradeChanges';
 import {erpAccessOf,erpCanAdmin} from '../utils/erpAccess';
@@ -12,7 +13,7 @@ import {ErpReturnSummary} from './ErpReturnSummary';
 const labels: Record<CorrectionType,string> = { CANCEL:'문서 전체 취소', SALES_RETURN:'판매반품', PURCHASE_RETURN:'매입반품', COUNT:'실사 수량 조정', VALUE:'장부금액 조정' };
 const number = (value: number) => value.toLocaleString('ko-KR', { maximumFractionDigits:4 });
 export function ErpCorrectionPanel({ companyId, type: initialType, fullReturn=false, trade, billed, onProcessing, source, date: initialDate, onClose, onCommitted, onStatement }: {
-  companyId: string; type: CorrectionType; fullReturn?:boolean; billed?:number; onProcessing?:(pending:boolean)=>void; trade?:{remaining:number;price:number;priceBasis:string;taxType:string;currency:string;remove?:boolean}; source?: Partial<ReportRow>; date: string; onClose: () => void; onCommitted: (correction:Correction) => Promise<void>;onStatement?:(documentNo:string)=>void;
+  companyId: string; type: CorrectionType; fullReturn?:boolean; billed?:number; onProcessing?:(pending:boolean)=>void; trade?:{itemId?:string;warehouseId?:string;remaining:number;price:number;priceBasis:string;taxType:string;currency:string;remove?:boolean}; source?: Partial<ReportRow>; date: string; onClose: () => void; onCommitted: (correction:Correction) => Promise<void>;onStatement?:(documentNo:string)=>void;
 }) {
   const access=useAuthStore(s=>erpAccessOf(s.userData));
   const [type,setType] = useState(initialType), [date,setDate] = useState(initialDate), [reason,setReason] = useState('');
@@ -25,6 +26,16 @@ export function ErpCorrectionPanel({ companyId, type: initialType, fullReturn=fa
   const [busy,setBusy] = useState(false), [error,setError] = useState(''), [notice,setNotice] = useState('');
   const [refreshError,setRefreshError] = useState('');
   const live = useRef(true), heading = useRef<HTMLHeadingElement>(null), attempt = useRef<{key:string;id:string}|null>(null);
+  const [repaymentId,setRepayment]=useState(''),[custody,setCustody]=useState<CustodyList|null>(null);
+  const purchase=!!trade&&type==='PURCHASE_RETURN',admin=erpCanAdmin(access);
+  useEffect(()=>{
+    if(!purchase||!admin)return;
+    let active=true;
+    void erpCustody.list(companyId).then(r=>{if(active)setCustody(r);}).catch(e=>{if(active)setError(getErrorMessage(e));});
+    return ()=>{active=false;};
+  },[purchase,admin,companyId]);
+  const manual=custody?.operations.filter(o=>o.input.type==='REPAY'&&!o.cancelledBy&&!o.inboundId&&o.input.date>=(source?.date||'')&&custody.borrowings.some(b=>b.id===o.input.borrowingId&&b.itemId===trade?.itemId&&b.warehouseId===trade?.warehouseId))||[];
+  const unchanged=!!trade&&quantity.trim()!==''&&price.trim()!==''&&Number(quantity)===trade.remaining&&Number(price)===trade.price;
   const adjusting = type === 'COUNT' || type === 'VALUE';
   const canConfirm=erpCanAdmin(access);
   useEffect(() => {
@@ -52,7 +63,7 @@ export function ErpCorrectionPanel({ companyId, type: initialType, fullReturn=fa
   async function validate() {
     const input: CorrectionInput = {type,date,reason};
     if(adjusting) { Object.assign(input,{itemId,warehouseId}); if(type==='COUNT')input.quantity=quantity; if(value!=='')input.value=value; }
-    else { input.sourceId=source?.id; if(trade)input.target={quantity,price,expected:String(trade.remaining)};else if(fullReturn)input.fullReturn=true;else if(type!=='CANCEL')input.quantity=quantity; }
+    else { input.sourceId=source?.id; if(trade)input.target={...(repaymentId?{repaymentId}:{}),quantity,price,expected:String(trade.remaining)};else if(fullReturn)input.fullReturn=true;else if(type!=='CANCEL')input.quantity=quantity; }
     const key=JSON.stringify(input);if(attempt.current?.key!==key)attempt.current={key,id:crypto.randomUUID()};
     const result=await erpLedgerService.preview(companyId,attempt.current.id,input);
     if(!live.current)return;attempt.current=null;setPreview(result.correction);setDirty(false);setConfirmed(false);
@@ -72,6 +83,13 @@ export function ErpCorrectionPanel({ companyId, type: initialType, fullReturn=fa
       <label className="wf-field"><span>처리일</span><input className="wf-input" type="date" value={date} min="2000-01-01" max="2099-12-31" onChange={e=>{setDate(e.target.value);changed();}} /></label>
       {fullReturn&&<p className="erp-notice">전체 반품 · 이 문서의 모든 품목에서 이미 반품한 수량을 제외하고 처리합니다.</p>}{trade&&<>
         <p className="erp-form-wide">현재 {number(trade.remaining)} {source?.unit} · 단가 {number(trade.price)}{trade.currency==='KRW'?'원':' '+trade.currency} ({trade.taxType==='면세'?'면세':trade.priceBasis}). 줄인 수량은 반품으로 처리하며 0을 입력하면 이 품목의 남은 거래를 전부 취소합니다. 이미 지급·수금한 돈은 실제 환급·환불 시 별도로 기록하세요.</p>
+        {purchase&&<p className="erp-form-wide wf-muted">자동 반환된 입고는 변경 수량에 맞춰 차용 잔량과 원가를 함께 정정합니다. 후속 인도나 차용이 있으면 먼저 해당 내역을 확인하세요.</p>}
+        {purchase&&manual.length>0&&<label className="wf-field erp-form-wide">이 입고로 직접 반환한 거래가 있을 때만 선택
+          <select className="wf-input" value={repaymentId} onChange={e=>{changed();setRepayment(e.target.value);}}>
+            <option value="">수동 반환 연결 안 함</option>
+            {manual.map(o=><option key={o.id} value={o.id}>{o.input.date} · {o.summary.ownerName} · {number(o.summary.quantity)} {source?.unit} · {o.input.notes} · {o.id.slice(-6)}</option>)}
+          </select><small>선택한 반환을 되돌린 후 변경된 입고 수량만큼 다시 반환합니다. 입고를 전부 취소하면 미반환 수량이 복원됩니다.</small>
+        </label>}
         <label className="wf-field">변경 후 수량<ErpDecimalInput className="wf-input" value={quantity} onValue={v=>{setQuantity(v);changed();}}/></label>
         <label className="wf-field">변경 후 단가<ErpDecimalInput className="wf-input" value={price} onValue={v=>{setPrice(v);changed();}}/></label>
         <button type="button" className="wf-btn" onClick={()=>{setQuantity('0');changed();}}>이 품목 삭제 (수량 0)</button>
@@ -81,7 +99,8 @@ export function ErpCorrectionPanel({ companyId, type: initialType, fullReturn=fa
     </fieldset>
     {error&&<p role="alert" className="erp-error">{error}</p>}{notice&&<p role="status" className="erp-success">{notice}</p>}
     {refreshError&&<div className="erp-notice"><p role="alert">{refreshError}</p><button className="wf-btn" disabled={busy||!preview} onClick={()=>{if(preview)void run(()=>refreshCommitted(preview));}}>반영 결과 다시 조회</button></div>}
-    {(!preview || preview.status==='PENDING')&&<button className="wf-btn wf-btn-primary" disabled={busy||reason.trim().length<3||!!trade&&(!quantity.trim()||!price.trim())} onClick={()=>void run(validate)}>{busy?'처리 중…':'변동 미리보기'}</button>}
+    {unchanged&&<p className="wf-muted">수량과 단가가 기존과 같습니다. 전체 취소하려면 ‘이 품목 삭제 (수량 0)’를 선택하세요.</p>}
+    {(!preview || preview.status==='PENDING')&&<button className="wf-btn wf-btn-primary" disabled={busy||unchanged||reason.trim().length<3||!!trade&&(!quantity.trim()||!price.trim())} onClick={()=>void run(validate)}>{busy?'처리 중…':'변동 미리보기'}</button>}
     {preview&&<div className="erp-correction-preview">{preview.comparison?(dirty?null:<ErpTradeChanges job={preview}/>):<><h3 className="wf-section-title">변동 미리보기 · {preview.rows.length}행</h3><div className="erp-table-scroll" tabIndex={0} role="region" aria-label="조정 전후 재고"><table className="erp-table"><thead><tr><th>품목·창고</th><th>처리</th><th>수량 전 → 후</th><th>금액 전 → 후 (원)</th><th>원거래 반품 공급가</th></tr></thead><tbody>{preview.rows.map(row=><tr key={row.rowNo}><td>{row.name}<small className="erp-cell-note">{row.warehouseName}</small></td><td>{row.direction}</td><td>{number(row.beforeQuantity)} → {number(row.afterQuantity)} {row.unit}</td><td>{number(row.beforeValue)} → {number(row.afterValue)}</td><td>{row.refundKRW==null?'—':`${number(row.refundKRW)}원`}<small className="erp-cell-note">{row.refundSupply==null?'':`${number(row.refundSupply)} + 세액 ${number(row.refundTax||0)} ${row.currency}`}</small></td></tr>)}</tbody></table></div>
       {preview.settlement&&<ErpReturnSummary billedBefore={billed} value={preview.settlement} pending={preview.status!=='COMMITTED'}/>}
       </>}

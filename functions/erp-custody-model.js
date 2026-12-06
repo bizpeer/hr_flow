@@ -26,7 +26,23 @@ function custodyContext(tx, parent, job) {
     if (await read('erpCustodyLots',id,true)) fail('already-exists','보관 원장이 이미 있습니다.');
     put('erpCustodyLots',id,{itemId:item.id,code:item.code,name:item.name,unit:item.unit,warehouseId:warehouse.id,warehouseName:warehouse.name,
       ownerPartnerId:partner.id,ownerName:partner.name,availableQuantityScaled:row.quantityScaled,borrowedQuantityScaled:0,deliveredQuantityScaled:0,
-      sourceMovementId:row.id || '',date:row.date,reference:row.documentNo || '',notes:row.notes || '',createdBy:job.createdBy,createdAt:job.createdAt},row.date);
+      ...(row.basisQuantity?{basisQuantity:row.basisQuantity,basisCost:row.basisCost}:{}),sourceMovementId:row.id || '',date:row.date,reference:row.documentNo || '',notes:row.notes || '',createdBy:job.createdBy,createdAt:job.createdAt},row.date);
+  }
+  async function originalCost(lotId,qty){
+    const lot=await read('erpCustodyLots',lotId);
+    validate(lot);
+    if(lot.cancelled||qty>lot.availableQuantityScaled)fail('failed-precondition','선택한 보관 거래의 차용 가능 수량을 확인하세요.');
+    if(!lot.sourceMovementId)fail('failed-precondition','원출고 연결이 없는 과거 보관품입니다. 일반 창고에서 차용 판매와 평가금액을 직접 선택하세요.');
+    const snap=await tx.get(parent.collection('erpMovements').doc(master.identifier(lot.sourceMovementId)));
+    const sale=snap.data();
+    if(!sale)fail('failed-precondition','보관품 원출고를 찾을 수 없습니다.');
+    master.verifyTenant(sale,parent.id);
+    if(sale.direction!=='출고'||sale.itemId!==lot.itemId||sale.warehouseId!==lot.warehouseId||
+       sale.partnerId!==lot.ownerPartnerId||!Number.isSafeInteger(sale.cost)||sale.cost<0||
+       lot.availableQuantityScaled>sale.quantityScaled)
+      fail('failed-precondition','보관품의 원출고와 원가를 확인하세요.');
+    const total=lot.basisQuantity??sale.quantityScaled,cost=lot.basisCost??sale.cost;
+    return M.allocation(cost,total-lot.availableQuantityScaled,qty,total);
   }
   async function borrow(id,lotId,row,item,warehouse,partner,cost) {
     const lot = await read('erpCustodyLots',lotId); validate(lot);
@@ -65,6 +81,6 @@ function custodyContext(tx, parent, job) {
     return M.allocation(loan.outstandingValue,0,qty,loan.outstandingQuantityScaled);
   }
   function flush(at) { for (const {ref,data} of staged.values()) if (data) tx.set(ref,{...data,updatedAt:at}); }
-  return {read,put,validate,hold,borrow,reverseSale,returnCost,snapshot,flush};
+  return {read,put,validate,hold,originalCost,borrow,reverseSale,returnCost,snapshot,flush};
 }
 module.exports={custodyContext};

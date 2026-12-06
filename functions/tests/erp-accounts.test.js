@@ -61,6 +61,67 @@ test('aging counts UTC calendar days across leap years and omits future financia
   const r=settlementReport(data,'2024-03-01');assert.deepEqual(r.totals,[{currency:'USD',balance:135,refundDue:0}]);assert.equal(r.documents[0].overdueDays,2);assert.equal(r.documents[0].overdueAmount,135);assert.equal(settlementReport(data,'2024-03-02').documents[0].overdueAmount,100);
 });
 test('receivables, bundles and customer custody remain atomic and tenant-scoped',async t=>{try{
+  await t.test('sold goods move to custody once, source cost and revised inbound repayment reconcile',async()=>{
+    await reset(false);
+    await post('입고',[line('PART','270','5102')]);
+    const [sale]=await post('출고',[line('PART','270','6200')],{partnerId:'owner'});
+    const sales=async()=>(await custody(req({action:'sales',id:'wh'}))).rows;
+    assert.equal((await sales())[0].remaining,270);
+    const hold={type:'REGISTER',sourceId:sale.id,quantity:'270'};
+    const job=await preview(custody,hold);await commit(custody,job);
+    assert.equal((await sales()).length,0);
+    await reject(preview(custody,hold));
+    await reject(correct('SALES_RETURN',sale.id,'1'));
+    assert.equal((await stock('part')).quantity,0);
+    const lot=(await records('erpCustodyLots'))[0];
+    const [borrow]=await post('출고',[line('PART','270','7000',{fulfillment:'BORROW',custodyLotId:lot.id,borrowValue:'SOURCE'})]);
+    assert.equal(borrow.cost,270*5102);
+    const [purchase]=await post('입고',[line('PART','247','5102')]);
+    const check=async outstanding=>{
+      const loan=(await records('erpBorrowings'))[0],current=(await records('erpCustodyLots'))[0];
+      assert.equal(loan.outstandingQuantityScaled,outstanding*10000);
+      assert.equal(current.availableQuantityScaled,(270-outstanding)*10000);
+      assert.deepEqual([(await stock('part')).quantity,(await stock('part')).value],[0,0]);
+    };
+    await check(23);
+    async function change(sourceId,expected,quantity,price,extra={}){
+      const input={type:'PURCHASE_RETURN',date:'2026-11-12',sourceId,reason:'반환 연결 정정',target:{expected,quantity,price,...extra}};
+      const j=(await corrections(req({action:'preview',id:'rev-'+(++seq),input}))).correction;
+      await commit(corrections,j);assert.equal((await commit(corrections,j)).idempotent,true);
+      return j;
+    }
+    const edited=await change(purchase.id,'247','200','5200');
+    assert.deepEqual(edited.comparison.repayment,[2470000,2000000]);
+    await check(70);
+    const next=(await records('erpMovements')).find(r=>r.replacesMovementId===purchase.id);
+    await change(next.id,'200','0','5200');
+    await check(270);
+    assert.equal((await ledger()).totals.cogsKRW,2*270*5102);
+  });
+  await t.test('legacy manual repayment needs explicit matching and reverses with the purchase',async()=>{
+    await reset(false);
+    const [purchase]=await post('입고',[line('PART','247','5102')]);
+    await commit(custody,await preview(custody,{type:'REGISTER',itemId:'part',warehouseId:'wh',ownerPartnerId:'owner',quantity:'270',reference:'과거 보관'}));
+    const lot=(await records('erpCustodyLots'))[0];
+    await post('출고',[line('PART','270','7000',{fulfillment:'BORROW',custodyLotId:lot.id,borrowValue:'1377460'})]);
+    const loan=(await records('erpBorrowings'))[0];
+    const manual=await preview(custody,{type:'REPAY',borrowingId:loan.id,quantity:'247'});
+    await commit(custody,manual);
+    await post('입고',[line('PART','23','5102')]);
+    assert.equal((await records('erpBorrowings'))[0].outstandingQuantityScaled,0);
+    const input={type:'PURCHASE_RETURN',date:'2026-11-12',sourceId:purchase.id,reason:'잘못된 입고 취소',target:{expected:'247',quantity:'0',price:'5102'}};
+    await reject(corrections(req({action:'preview',id:'no-match',input})));
+    input.target.repaymentId=manual.id;
+    const j=(await corrections(req({action:'preview',id:'manual-match',input}))).correction;
+    assert.deepEqual(j.comparison.outstanding,[0,2470000]);
+    assert.equal(j.comparison.balance[0]-j.comparison.balance[1],1386213);
+    await commit(corrections,j);
+    assert.equal((await records('erpBorrowings'))[0].outstandingQuantityScaled,2470000);
+    assert.equal((await records('erpCustodyLots'))[0].availableQuantityScaled,230000);
+    assert.equal((await records('erpBorrowings'))[0].repaidQuantityScaled,230000);
+    assert.equal((await records('erpBorrowings'))[0].outstandingValue,1260121);
+    assert.equal((await stock('part')).value,0);
+  });
   await t.test('price-only comparison uses real payable and rejects a stale preview after payment',async()=>{
     await reset(false);
     const [row]=await post('입고',[line('PART','1','1000000')]);

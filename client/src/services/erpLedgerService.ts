@@ -5,14 +5,15 @@ import { auth, functions } from '../firebase';
 import { useAuthStore } from '../store/authStore';
 
 export type CorrectionType = 'CANCEL' | 'SALES_RETURN' | 'PURCHASE_RETURN' | 'COUNT' | 'VALUE';
-export interface PurchaseRow {id:string;date:string;partnerName:string;code:string;name:string;warehouseName:string;unit:string;currency:string;price:number;priceBasis:string;taxType:string;remaining:number;total:number}
-export interface CorrectionInput { target?:{quantity:string;price:string;expected:string}; fullReturn?:true; type: CorrectionType; date: string; reason: string; sourceId?: string; itemId?: string; warehouseId?: string; quantity?: string; value?: string }
+export interface PurchaseRow {itemId:string;warehouseId:string;id:string;date:string;partnerName:string;code:string;name:string;warehouseName:string;unit:string;currency:string;price:number;priceBasis:string;taxType:string;remaining:number;total:number}
+export interface CorrectionInput { target?:{repaymentId?:string;quantity:string;price:string;expected:string}; fullReturn?:true; type: CorrectionType; date: string; reason: string; sourceId?: string; itemId?: string; warehouseId?: string; quantity?: string; value?: string }
 export interface TransferInput { type: 'TRANSFER'; date: string; reason: string; warehouseId: string; allocations: { itemId: string; warehouseId: string; quantity: string }[] }
 export interface TransferStock { id: string; itemId: string; code: string; name: string; unit: string; active: boolean; quantity: number; value: number }
 export interface CorrectionRow {itemId?:string;warehouseId?:string;total?:number;refundTotal?:number; rowNo: number; name: string; code: string; warehouseName: string; transferWarehouseName?: string; unit: string; direction: string; sourceDocumentNo: string;
   beforeQuantity: number; afterQuantity: number; beforeValue: number; afterValue: number; refundKRW?: number; refundSupply?: number; refundTax?: number; currency: string }
 export interface ReturnSettlement {documentId:string;documentNo:string;partnerName:string;currency:string;date:string;returnAmount:number;receivableBefore:number;receivableReduction:number;receivableAfter:number;documentReturnDue:number;partnerReceivableAfter:number;partnerReturnDue:number;refundable:number;allocationReleased:number;previousExcess:number}
 export interface TradeComparison {
+  repayment?:[number,number];outstanding?:[number,number];
   sale:boolean;currency:string;scale:number;unit:string;partnerName:string;date:string;
   quantity:[number,number];price:[number,number];net:[number,number];tax:[number,number];gross:[number,number];balance?:[number,number];
 }

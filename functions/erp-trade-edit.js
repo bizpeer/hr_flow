@@ -4,8 +4,8 @@ const {amounts}=require('./erp-import-schema');
 const {erpMaster:master}=require('./erp-service');
 
 function targetInput(value){
-  M.exactObject(value,['quantity','price','expected']);
-  return {quantity:M.decimal(value.quantity,4,'변경 후 수량',1e12),
+  M.exactObject(value,['quantity','price','expected','repaymentId']);
+  return {...(value.repaymentId?{repaymentId:master.identifier(value.repaymentId)}:{}),quantity:M.decimal(value.quantity,4,'변경 후 수량',1e12),
     price:M.decimal(value.price,4,'단가',9e12),expected:M.decimal(value.expected,4,'현재 수량',1e12)};
 }
 
@@ -17,13 +17,13 @@ async function replacement({job,rows,sources,balance,link,order}){
   const newParent=id(sources.length+1);
   const group=[];
   for(const [i,source] of sources.entries()){
-    const old=rows[i],stock=await balance(source.itemId,source.warehouseId);
+    const old=out?rows[i]:null,stock=await balance(source.itemId,source.warehouseId);
     const product=BigInt(source.quantityScaled)*BigInt(target.quantity);
     if(product%BigInt(original.quantityScaled))fail('invalid-argument','구성품 수량은 소수점 4자리까지 가능합니다.');
     const qty=M.signed(Number(product/BigInt(original.quantityScaled)));
     const row={...source,order,date:job.input.date,originalTradeDate:source.originalTradeDate||source.date,
       replacesMovementId:source.id,hadPartialReturn:!!source.hadPartialReturn||target.quantity<target.expected||target.expected<original.quantityScaled,
-      quantityScaled:qty,priceScaled:i?0:target.price,amountMode:'UNIT',rowNo:out?sources.length+i+1:1,
+      quantityScaled:qty,priceScaled:i?0:target.price,amountMode:'UNIT',rowNo:out?sources.length+i+1:rows.length+1,
       createdAt:job.createdAt,createdBy:job.createdBy,reason:job.input.reason};
     for(const k of ['id','requestedReturnQuantityScaled','inputAmountMinor','effect','committedAt','committedBy','repaymentIds'])delete row[k];
     Object.assign(row,amounts(row));
@@ -81,7 +81,7 @@ async function purchases(tx,parent,filters){
       const used=link.cancelledBy?r.quantityScaled:link.returnedQuantityScaled||0;
       const unit=['KRW','JPY'].includes(r.currency)?1:100;
       const remaining=v=>Math.round(v*unit)-(used?M.allocation(Math.round(v*unit),0,used,r.quantityScaled):0);
-      rows.push({id:r.id,date:r.originalTradeDate||r.date,partnerName:r.partnerName,code:r.code,name:r.name,warehouseName:r.warehouseName,
+      rows.push({id:r.id,itemId:r.itemId,warehouseId:r.warehouseId,date:r.originalTradeDate||r.date,partnerName:r.partnerName,code:r.code,name:r.name,warehouseName:r.warehouseName,
         unit:r.unit,currency:r.currency,price:r.priceScaled/10000,priceBasis:r.priceBasis,taxType:r.taxType,
         remaining:(r.quantityScaled-used)/10000,total:(remaining(r.supply)+remaining(r.tax))/unit});
     });
@@ -103,7 +103,9 @@ async function comparison(tx,parent,job,source,rows,settlement){
   const sale=source.direction==='출고';
   const before=sale?settlement.partnerBalanceBefore:await require('./erp-supplier-payments').balanceAt(tx,parent,source.partnerId,currency,date);
   const after=sale?settlement.partnerBalanceAfter:M.signed(before+nextGross-gross);
-  return {sale,currency,scale,unit:source.unit,partnerName:source.partnerName||'',date,
+  const repaid=kind=>rows.filter(r=>r.operationType===kind).reduce((sum,r)=>sum+Math.abs(r.effect.outQuantityScaled),0);
+  const returnedBefore=repaid('CUSTODY_CANCEL');
+  return {...(returnedBefore?{repayment:[returnedBefore,repaid('CUSTODY_REPAY')]}:{}),sale,currency,scale,unit:source.unit,partnerName:source.partnerName||'',date,
     quantity:[target.expected,target.quantity],price:[source.priceScaled,target.quantity?target.price:source.priceScaled],
     net:[net,nextNet],tax:[tax,nextTax],gross:[gross,nextGross],balance:[before,after]};
 }

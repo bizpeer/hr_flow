@@ -318,9 +318,10 @@ function createErpImportService({ db, bucket, now = () => new Date(), parseFile 
               }
               effect = M.zeroEffect(); effect.salesKRW = amount.value; effect.cogsKRW = cost;
             } else if (row.fulfillment === 'BORROW') {
-              const id = hash(['trade',docKey,row.rowNo]); cost = row.borrowValue;
+              const id = hash(['trade',docKey,row.rowNo]); cost = row.borrowValue==='SOURCE'
+                ? await custody.originalCost(row.custodyLotId,row.quantityScaled) : row.borrowValue;
               effect = M.zeroEffect(); effect.salesKRW=amount.value; effect.cogsKRW=cost;
-              ownership={stockMode:'BORROW',custodyLotId:row.custodyLotId,borrowingId:`loan_${id}`,effect};
+              ownership={stockMode:'BORROW',borrowValue:cost,custodyLotId:row.custodyLotId,borrowingId:`loan_${id}`,effect};
               await custody.borrow(ownership.borrowingId,row.custodyLotId,{...row,id},item,warehouse,partner,cost);
             } else {
             if (balance.quantityScaled < row.quantityScaled) fail('invalid-argument', `재고 부족: 현재 ${balance.quantityScaled / 10000}, 출고 ${row.quantityScaled / 10000}`);

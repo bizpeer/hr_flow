@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { erpService } from '../services/erpService';
-import type { ErpCursor, ErpRecord } from '../services/erpService';
+import {erpChoices} from '../services/erpAccountService';
+import {Link} from 'react-router-dom';
+import {erpPath} from '../utils/erpNavigation';
+import {ErpHeldTransfer} from './ErpHeldTransfer';
+import type { ErpRecord } from '../services/erpService';
 import { erpLedgerService } from '../services/erpLedgerService';
 import type { Correction, ReportMeta, TransferInput, TransferStock } from '../services/erpLedgerService';
 import { getErrorMessage } from '../utils/errors';
@@ -15,8 +18,9 @@ function scaled(value: string): number | null {
   return Number.isSafeInteger(result) && result <= 1e12 ? result : null;
 }
 
-export function ErpTransferPanel({ companyId }: { companyId: string }) {
-  const [warehouses, setWarehouses] = useState<ErpRecord[]>([]), [warehouseCursor, setWarehouseCursor] = useState<ErpCursor | null>(null);
+export function ErpTransferPanel({ companyId,canManage }: { companyId: string;canManage:boolean }) {
+  const [held,setHeld]=useState(false);
+  const [warehouses, setWarehouses] = useState<ErpRecord[]>([]), [inactive,setInactive]=useState<string[]>([]);
   const [meta, setMeta] = useState<ReportMeta | null>(null), [warehouseId, setWarehouseId] = useState(''), [destinations, setDestinations] = useState<string[]>([]);
   const [date, setDate] = useState(today), [reason, setReason] = useState('');
   const [stocks, setStocks] = useState<TransferStock[]>([]), [stockCursor, setStockCursor] = useState<string | null>(null), [loaded, setLoaded] = useState(false);
@@ -27,9 +31,13 @@ export function ErpTransferPanel({ companyId }: { companyId: string }) {
   useEffect(() => {
     live.current = true;
     let cancelled = false;
-    void Promise.all([erpService.list(companyId, 'warehouses', '', 'name'), erpLedgerService.meta(companyId)]).then(([result, state]) => {
+    void erpChoices(companyId,'warehouses').then(rows=>{
+      if(cancelled)return;
+      setWarehouses(rows.filter(r=>r.active));setInactive(rows.filter(r=>!r.active).map(r=>r.name));
+    }).catch(e=>{if(!cancelled)setError(getErrorMessage(e));});
+    void erpLedgerService.meta(companyId).then(state=>{
       if (cancelled) return;
-      setWarehouses(result.records.filter(row => row.active)); setWarehouseCursor(result.nextCursor); setMeta(state);
+      setMeta(state);
       const earliest = state.basisDate ? nextDay(state.basisDate) : today();
       setDate([today(), earliest, state.lastDate || ''].sort().at(-1)!);
     }).catch(failure => { if (!cancelled) setError(getErrorMessage(failure)); });
@@ -75,19 +83,25 @@ export function ErpTransferPanel({ companyId }: { companyId: string }) {
   }
   return <section className="wf-panel erp-transfer" aria-label="창고 간 재고 이동">
     <h2 className="wf-section-title">창고 간 재고 이동</h2>
-    <p className="wf-muted">출발 창고의 재고를 여러 창고로 나눕니다. 회사 전체 수량·재고금액은 유지되며 매출은 발생하지 않습니다.</p>
+    <div className="erp-actions"><Link className="wf-btn wf-btn-primary" to={erpPath('warehouses')}>창고 등록·관리</Link>
+      {canManage&&<Link className="wf-btn" to={erpPath('custody')}>보관·차용 내역</Link>}</div>
+    <p>등록 창고 {warehouses.length+inactive.length}곳 · 사용 중 {warehouses.length}곳{inactive.length?' · 사용 중지 '+inactive.join(', '):''}</p>
+    {canManage&&<label className="wf-field">이동 구분<select className="wf-input" disabled={busy||committed} value={held?'held':'stock'} onChange={e=>{setHeld(e.target.value==='held');changed();}}>
+      <option value="stock">회사 재고 창고 이동</option><option value="held">보관·차용창고로 이동 (판매 출고 선택)</option></select></label>}
+    {!held&&<p className="wf-muted">출발 창고의 재고를 여러 창고로 나눕니다. 회사 전체 수량·재고금액은 유지되며 매출은 발생하지 않습니다.</p>}
     {!meta?.basisDate && <p className="erp-notice">기초재고가 확정되면 창고 이동을 시작할 수 있습니다.</p>}
     <fieldset className="erp-form-fields" disabled={busy || committed}>
       <label className="wf-field"><span>출발 창고</span><select className="wf-input" value={warehouseId} onChange={e => { setWarehouseId(e.target.value); setDestinations([]); setStocks([]); setQuantities({}); setStockCursor(null); setLoaded(false); changed(); }}><option value="">창고 선택</option>{warehouses.map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}</select></label>
       <label className="wf-field"><span>이동일</span><input className="wf-input" type="date" min={minimumDate} max="2099-12-31" value={date} onChange={e => { setDate(e.target.value); changed(); }} /></label>
-      <div className="wf-field erp-form-wide"><span id="erp-transfer-destinations">도착 창고 (최대 5곳)</span><div className="erp-transfer-destinations" role="group" aria-labelledby="erp-transfer-destinations">{warehouses.filter(row => row.id !== warehouseId).map(row => <label key={row.id} className="erp-active-field"><input type="checkbox" checked={destinations.includes(row.id)} disabled={!warehouseId || !destinations.includes(row.id) && destinations.length >= 5} onChange={e => { setDestinations(current => e.target.checked ? [...current, row.id] : current.filter(id => id !== row.id)); setQuantities(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.endsWith(`:${row.id}`)))); changed(); }} />{row.name}</label>)}</div></div>
-      <label className="wf-field erp-form-wide"><span>이동 사유</span><input className="wf-input" maxLength={500} value={reason} onChange={e => { setReason(e.target.value); changed(); }} placeholder="예: 기초재고 실물 보관 장소별 배분" /></label>
+      {!held&&<><div className="wf-field erp-form-wide"><span id="erp-transfer-destinations">도착 창고 (최대 5곳)</span><div className="erp-transfer-destinations" role="group" aria-labelledby="erp-transfer-destinations">{warehouses.filter(row => row.id !== warehouseId).map(row => <label key={row.id} className="erp-active-field"><input type="checkbox" checked={destinations.includes(row.id)} disabled={!warehouseId || !destinations.includes(row.id) && destinations.length >= 5} onChange={e => { setDestinations(current => e.target.checked ? [...current, row.id] : current.filter(id => id !== row.id)); setQuantities(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.endsWith(`:${row.id}`)))); changed(); }} />{row.name}</label>)}</div></div>
+      <label className="wf-field erp-form-wide"><span>이동 사유</span><input className="wf-input" maxLength={500} value={reason} onChange={e => { setReason(e.target.value); changed(); }} placeholder="예: 기초재고 실물 보관 장소별 배분" /></label></>}
     </fieldset>
-    <div className="erp-actions">{warehouseCursor && <button className="wf-btn" disabled={busy || committed} onClick={() => void run(async () => { const result = await erpService.list(companyId, 'warehouses', '', 'name', warehouseCursor); if (live.current) { setWarehouses(current => [...current, ...result.records.filter(row => row.active)]); setWarehouseCursor(result.nextCursor); } })}>창고 더 불러오기</button>}
-      {!committed && <button className="wf-btn" disabled={busy || !warehouseId || !meta?.basisDate} onClick={() => void run(() => loadStock())}>{loaded ? '재고 새로고침 (입력 초기화)' : '출발 재고 불러오기'}</button>}
+    <div className="erp-actions">
+      {!held&&!committed && <button className="wf-btn" disabled={busy || !warehouseId || !meta?.basisDate} onClick={() => void run(() => loadStock())}>{loaded ? '재고 새로고침 (입력 초기화)' : '출발 재고 불러오기'}</button>}
     </div>
     {error && <p role="alert" className="erp-error">{error}</p>}{notice && <p role="status" className="erp-success">{notice}</p>}
-    {loaded && !committed && <>
+    {held&&warehouseId&&<ErpHeldTransfer key={warehouseId+date} companyId={companyId} warehouseId={warehouseId} date={date} busy={busy} setBusy={setBusy}/>}
+    {!held&&loaded && !committed && <>
       <p className="erp-form-note">표시 {stocks.length}개 품목 · 빈칸과 0은 이동하지 않습니다. 소수점 4자리까지, 한 번에 품목·도착 창고 조합 75개까지 가능합니다. 원가 미확정 등으로 재고가 등록되지 않은 품목은 표시되지 않습니다.</p>
       {!stocks.length ? <p className="erp-empty">출발 창고에 등록된 재고가 없습니다.</p> : <div className="erp-table-scroll" tabIndex={0} role="region" aria-label="품목별 창고 배분 입력"><table className="erp-table erp-transfer-table"><thead><tr><th>품목</th><th>출발 현재고</th>{targets.map(target => <th key={target.id}>{target.name} 이동수량</th>)}<th>배분합계</th><th>출발 잔여수량</th></tr></thead><tbody>{stocks.map(stock => {
         const state = rowStates.get(stock.id)!;

@@ -40,6 +40,7 @@ async function checkImport(user, input, job) {
 async function checkCorrection(user, input, tx, parent) {
   if (isErpAdmin(user)) return;
   if(accessOf(user)==='VIEW')fail('permission-denied','조회 전용 사용자는 변경을 요청할 수 없습니다.');
+  if(input.target?.repaymentId)fail('permission-denied','수동 반환 연결은 ADMIN 또는 ERP관리자만 처리할 수 있습니다.');
   if (input.type === 'TRANSFER') {if(!['BOTH','MANAGER'].includes(accessOf(user)))fail('permission-denied','창고 이동은 입출고 전체 담당 권한이 필요합니다.');return;}
   if (['COUNT','VALUE'].includes(input.type)) return;
   const source = await tx.get(parent.collection('erpMovements').doc(input.sourceId));

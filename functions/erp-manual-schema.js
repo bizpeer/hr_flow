@@ -39,7 +39,7 @@ function manualInput(input) {
     if(line.vatMode!==undefined && (input.direction!=='출고'||!['INCLUDED','EXCLUDED','EXEMPT','ZERO'].includes(line.vatMode)))fail('invalid-argument','출고 부가세 구분을 확인해 주세요.');
     const mode = line.fulfillment || 'DIRECT';
     if (!['DIRECT','HOLD','BORROW'].includes(mode) || input.direction !== '출고' && mode !== 'DIRECT') fail('invalid-argument','보관·차용은 출고에서만 선택합니다.');
-    if (mode === 'BORROW') { master.identifier(line.custodyLotId); decimal(line.borrowValue,0,'차용 평가금액',9e12); }
+    if (mode === 'BORROW') { master.identifier(line.custodyLotId); if(line.borrowValue!=='SOURCE')decimal(line.borrowValue,0,'차용 평가금액',9e12); }
     else if (line.custodyLotId || line.borrowValue != null && line.borrowValue !== '') fail('invalid-argument','차용 출고에만 보관품과 평가금액을 입력합니다.');
   },index+1);
   if (Buffer.byteLength(JSON.stringify(input)) > 100000) fail('invalid-argument', '입력 자료가 너무 큽니다.');
@@ -64,7 +64,7 @@ function parseManual(input, { basisDate, order, documentNo, companyLabel }) {
     row.fulfillment = line.fulfillment || 'DIRECT';
     if(input.direction==='입고')row.purchaseTerms=input.purchasePayment?.status||'CREDIT';
     if(input.direction==='출고')row.paymentTerms=input.payment?.status||'UNCONFIRMED';
-    if (row.fulfillment === 'BORROW') { row.custodyLotId=line.custodyLotId; row.borrowValue=decimal(line.borrowValue,0,'차용 평가금액',9e12); }
+    if (row.fulfillment === 'BORROW') { row.custodyLotId=line.custodyLotId; row.borrowValue=line.borrowValue==='SOURCE'?'SOURCE':decimal(line.borrowValue,0,'차용 평가금액',9e12); }
   }
   return parsed;
 }

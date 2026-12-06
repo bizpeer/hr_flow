@@ -10,6 +10,7 @@ function inputOf(v) {
   if (v.type==='CANCEL') {r.sourceId=master.identifier(v.sourceId);return r;}
   r.quantityScaled=M.decimal(v.quantity,4,'처리 수량',1e12);
   if (!r.quantityScaled) fail('invalid-argument','양수 수량을 입력해 주세요.');
+  if(v.type==='REGISTER'&&v.sourceId){r.sourceId=master.identifier(v.sourceId);return r;}
   if (v.type==='REGISTER') Object.assign(r,{itemId:master.identifier(v.itemId),warehouseId:master.identifier(v.warehouseId),ownerPartnerId:master.identifier(v.ownerPartnerId),reference:M.text(v.reference,'판매 증빙번호',100,true)});
   if (v.type==='DELIVER') r.lotId=master.identifier(v.lotId);
   if (v.type==='REPAY') r.borrowingId=master.identifier(v.borrowingId);
@@ -27,7 +28,7 @@ function createErpCustodyService({db,now=()=>new Date()}) {
     if(custodyStateSnap.exists)master.verifyTenant(custodyState,parent.id);
     if(custodyState.lastDate && input.date<custodyState.lastDate)fail('failed-precondition',`마지막 보관 처리일 ${custodyState.lastDate} 이후로 등록해 주세요.`);
     async function record(collection,id) {const snap=await tx.get(parent.collection(collection).doc(id));if(!snap.exists)fail('not-found','회사 기준정보를 찾을 수 없습니다.');master.verifyTenant(snap.data(),parent.id);readState.push([snap.ref.path,snap.data()]);return {...snap.data(),id:snap.id};}
-    let row=null,stock=null,source=null;const summary={type:input.type,quantity:input.quantityScaled/10000||0};
+    let reservation=null,row=null,stock=null,source=null;const summary={type:input.type,quantity:input.quantityScaled/10000||0};
     const order=state.lastDate===input.date?state.lastOrder+1:1;
     if(!Number.isSafeInteger(order)||order>999999)fail('failed-precondition','일별 처리순서를 확인해 주세요.');
     async function inventory(itemId,warehouseId) {
@@ -45,7 +46,14 @@ function createErpCustodyService({db,now=()=>new Date()}) {
         partnerId:lot.ownerPartnerId,partnerName:lot.ownerName,currency:'KRW',effect,beforeQuantity:stockValue.quantityScaled/10000,beforeValue:stockValue.value,
         afterQuantity:after.quantityScaled/10000,afterValue:after.value,reason:input.notes,createdAt:job.createdAt,createdBy:job.createdBy};
     }
-    if(input.type==='REGISTER') {
+    if(input.type==='REGISTER'&&input.sourceId){
+      reservation=await require('./erp-held-sales').reservation(tx,parent,input.sourceId,input.quantityScaled,input.date);
+      const sale=reservation.sale;
+      const item=await record('erpItems',sale.itemId),warehouse=await record('erpWarehouses',sale.warehouseId),owner=await record('erpPartners',sale.partnerId);
+      if(!warehouse.active||!item.active||item.itemType==='BUNDLE')fail('failed-precondition','사용 중인 창고와 일반 품목만 보관할 수 있습니다.');
+      await custody.hold('held_'+job.id,{...input,id:input.sourceId,documentNo:sale.documentNo,basisCost:reservation.cost,basisQuantity:input.quantityScaled},item,warehouse,owner);
+      Object.assign(summary,{name:item.name,ownerName:owner.name,warehouseName:warehouse.name,notice:sale.documentNo+' · 고객 소유 보관품으로 등록합니다. 기존 매출과 회사 재고는 유지됩니다.'});
+    } else if(input.type==='REGISTER') {
       const item=await record('erpItems',input.itemId),warehouse=await record('erpWarehouses',input.warehouseId),owner=await record('erpPartners',input.ownerPartnerId);
       if(!item.active||!warehouse.active||!owner.active||item.itemType==='BUNDLE')fail('failed-precondition','활성 일반 품목·창고·거래처를 선택해 주세요.');
       await custody.hold(`held_${job.id}`,{...input,documentNo:input.reference},item,warehouse,owner);
@@ -65,6 +73,13 @@ function createErpCustodyService({db,now=()=>new Date()}) {
     } else {
       source=await record('erpCustodyJobs',input.sourceId);
       if(source.status!=='COMMITTED'||source.input.type==='CANCEL'||source.cancelledBy)fail('failed-precondition','취소 가능한 보관 처리를 선택해 주세요.');
+      if(source.input.type==='REGISTER'&&source.input.sourceId)
+        reservation=await require('./erp-held-sales').reservation(tx,parent,source.input.sourceId,-source.input.quantityScaled,input.date);
+      if(reservation){
+        const lot=await custody.read('erpCustodyLots','held_'+source.id);
+        reservation.data.heldCost-=lot.basisCost;
+        if(!Number.isSafeInteger(reservation.data.heldCost)||reservation.data.heldCost<0)fail('failed-precondition','보관 원가 연결을 확인하세요.');
+      }
       for(const change of source.changes) {
         const [,collection,id]=change.path.split('/').slice(-3); // company path ends with companyId/collection/id
         if(!['erpCustodyLots','erpBorrowings'].includes(collection))fail('failed-precondition','보관 취소 연결을 확인해 주세요.');
@@ -83,20 +98,23 @@ function createErpCustodyService({db,now=()=>new Date()}) {
       }
       Object.assign(summary,{...source.summary,type:'CANCEL'});
     }
-    const changes=custody.snapshot(),fingerprint=M.hash({input,state,custodyState,readState,changes,row,summary});
-    return {custody,changes,fingerprint,summary,row,stock,state,stateRef,custodyState,custodyStateRef,source};
+    const changes=custody.snapshot(),fingerprint=M.hash({input,state,custodyState,readState,changes,row,summary,...(reservation?{reservation:reservation.data,sale:reservation.sale}:{})});
+    return {reservation,custody,changes,fingerprint,summary,row,stock,state,stateRef,custodyState,custodyStateRef,source};
   }
   return async request=>{
     const input=M.exactObject(request.data,['action','companyId','id','input','fingerprint']);
-    if(!['list','preview','commit'].includes(input.action))fail('invalid-argument','보관 요청을 확인해 주세요.');
-    M.exactObject(input,['action','companyId',...({list:[],preview:['id','input'],commit:['id','fingerprint']})[input.action]]);
+    if(!['sales','list','preview','commit'].includes(input.action))fail('invalid-argument','보관 요청을 확인해 주세요.');
+    M.exactObject(input,['action','companyId',...({sales:['id'],list:[],preview:['id','input'],commit:['id','fingerprint']})[input.action]]);
     const user=await context(request),parent=db.collection('companies').doc(user.companyId);
+    if(input.action==='sales')return db.runTransaction(async tx=>{
+      await context(request,tx);return {rows:await require('./erp-held-sales').sales(tx,parent,master.identifier(input.id))};
+    });
     if(input.action==='list') return db.runTransaction(async tx=>{
       await context(request,tx);const result={companyId:parent.id};
       for(const [key,collection] of [['lots','erpCustodyLots'],['borrowings','erpBorrowings'],['operations','erpCustodyJobs']]) {
         const query=key==='operations'?parent.collection(collection).where('status','==','COMMITTED').limit(5001):parent.collection(collection).limit(5001);
         const snaps=await tx.get(query);if(snaps.size>5000)fail('resource-exhausted','보관 자료 5,000건을 초과했습니다. 분할 조회를 요청해 주세요.');
-        result[key]=snaps.docs.map(doc=>{master.verifyTenant(doc.data(),parent.id);const data=doc.data();return key==='operations'?{id:doc.id,input:data.input,summary:data.summary,cancelledBy:data.cancelledBy||null}: {...data,id:doc.id};});
+        result[key]=snaps.docs.map(doc=>{master.verifyTenant(doc.data(),parent.id);const data=doc.data();return key==='operations'?{id:doc.id,inboundId:data.row?.inboundId||null,input:data.input,summary:data.summary,cancelledBy:data.cancelledBy||null}: {...data,id:doc.id};});
       }
       return result;
     });
@@ -112,6 +130,7 @@ function createErpCustodyService({db,now=()=>new Date()}) {
       if(old.status==='COMMITTED')return {job:old,idempotent:true};
       const fresh=await plan(tx,parent,old);if(fresh.fingerprint!==old.fingerprint)fail('failed-precondition','보관·재고 원장이 변경되었습니다. 다시 미리보기를 확인해 주세요.');
       const at=now().toISOString();fresh.custody.flush(at);
+      if(fresh.reservation)tx.set(fresh.reservation.ref,{...fresh.reservation.data,updatedAt:at});
       if(fresh.row) {
         tx.create(parent.collection('erpMovements').doc(M.hash(['custody',id])),{...fresh.row,committedAt:at,committedBy:user.uid});
         tx.set(fresh.stock.ref,{...fresh.stock.before,quantity:fresh.row.afterQuantity,value:fresh.row.afterValue,updatedAt:at,operationId:id});
