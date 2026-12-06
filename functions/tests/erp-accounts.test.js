@@ -65,7 +65,11 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     await reset(false);
     await post('입고',[line('PART','270','5102')]);
     const [sale]=await post('출고',[line('PART','270','6200')],{partnerId:'owner'});
-    const sales=async()=>(await custody(req({action:'sales',id:'wh'}))).rows;
+    const sales=async()=>{
+      const result=await custody(req({action:'sales',id:'wh'}));
+      assert.equal(result.companyId,'a');
+      return result.rows;
+    };
     assert.equal((await sales())[0].remaining,270);
     const hold={type:'REGISTER',sourceId:sale.id,quantity:'270'};
     const job=await preview(custody,hold);await commit(custody,job);

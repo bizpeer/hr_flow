@@ -107,7 +107,7 @@ function createErpCustodyService({db,now=()=>new Date()}) {
     M.exactObject(input,['action','companyId',...({sales:['id'],list:[],preview:['id','input'],commit:['id','fingerprint']})[input.action]]);
     const user=await context(request),parent=db.collection('companies').doc(user.companyId);
     if(input.action==='sales')return db.runTransaction(async tx=>{
-      await context(request,tx);return {rows:await require('./erp-held-sales').sales(tx,parent,master.identifier(input.id))};
+      await context(request,tx);return {companyId:parent.id,rows:await require('./erp-held-sales').sales(tx,parent,master.identifier(input.id))};
     });
     if(input.action==='list') return db.runTransaction(async tx=>{
       await context(request,tx);const result={companyId:parent.id};

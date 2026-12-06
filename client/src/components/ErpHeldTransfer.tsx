@@ -6,11 +6,12 @@ export function ErpHeldTransfer({companyId,warehouseId,date,busy,setBusy}:{compa
   const [rows,setRows]=useState<HeldSale[]>([]),[search,setSearch]=useState(''),[id,select]=useState('');
   const [quantity,setQuantity]=useState(''),[notes,setNotes]=useState(''),[job,setJob]=useState<CustodyJob|null>(null);
   const [message,notify]=useState(''),[error,fail]=useState(''),[revision,reload]=useState(0),[loading,setLoading]=useState(true);
+  const [loadError,setLoadError]=useState('');
   const lock=useRef(false);
   useEffect(()=>{
     let live=true;
-    void erpCustody.sales(companyId,warehouseId).then(r=>{if(live)setRows(r.rows);})
-      .catch(e=>{if(live)fail(getErrorMessage(e));}).finally(()=>{if(live)setLoading(false);});
+    void erpCustody.sales(companyId,warehouseId).then(r=>{if(live){setRows(r.rows);setLoadError('');}})
+      .catch(e=>{if(live)setLoadError(getErrorMessage(e));}).finally(()=>{if(live)setLoading(false);});
     return ()=>{live=false;};
   },[companyId,warehouseId,revision]);
   const norm=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/\s/g,'');
@@ -33,7 +34,8 @@ export function ErpHeldTransfer({companyId,warehouseId,date,busy,setBusy}:{compa
   }
   return <form onSubmit={e=>{e.preventDefault();void save();}}>
     <p>판매 후 고객이 아직 가져가지 않은 수량만 선택하세요. 실물은 출발 창고에 그대로 두고 고객 소유로 관리합니다. 매출과 회사 재고는 다시 반영하지 않습니다.</p>
-    <fieldset disabled={busy||loading} className="erp-form-fields">
+    {loadError&&<p role="alert" className="erp-error">{loadError} <button type="button" className="wf-btn" disabled={loading} onClick={()=>{setLoading(true);reload(v=>v+1);}}>다시 조회</button></p>}
+    <fieldset disabled={busy||loading||!!loadError} className="erp-form-fields">
       <label className="wf-field">판매 거래 검색<input className="wf-input" placeholder="거래처·출고번호·품목명·코드" value={search} onChange={e=>{reset();setSearch(e.target.value);select('');setQuantity('');}}/></label>
       <label className="wf-field">판매 출고 선택<select required className="wf-input" value={id} onChange={e=>{reset();select(e.target.value);setQuantity(String(rows.find(r=>r.id===e.target.value)?.remaining??''));}}>
         <option value="">{loading?'불러오는 중':matches.length?'판매 거래 선택':'전환 가능한 일반 품목 출고가 없습니다'}</option>
