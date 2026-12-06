@@ -729,7 +729,17 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await purchase.getByLabel('거래처명').fill('접 거래');
   await purchase.getByRole('button',{name:'입고 조회'}).click();
   await purchase.getByRole('button',{name:'수정',exact:true}).first().click({timeout:65000});
-  await expect(purchase.getByLabel('변경 후 단가')).toBeVisible();
+  const priceEdit=purchase.getByLabel('변경 후 단가');
+  await priceEdit.fill('1500000');
+  await expect(priceEdit).toHaveValue('1,500,000');
+  await purchase.getByLabel('처리일',{exact:true}).fill('2026-11-12');
+  await purchase.getByLabel('처리 사유',{exact:true}).fill('단가 비교 확인');
+  await purchase.getByRole('button',{name:'변동 미리보기',exact:true}).click();
+  const changes=purchase.getByRole('region',{name:'거래 변경 비교',exact:true});
+  await expect(changes).toBeVisible({timeout:65000});
+  await expect(changes).toContainText('1,500,000원');
+  await expect(changes).not.toContainText('재고 수량');
+  await expect(purchase.getByRole('region',{name:'조정 전후 재고'})).toHaveCount(0);
   await openErp(actor.page,'미지급 대금');
   const suppliers=actor.page.getByRole('region',{name:'매입대금·미지급금',exact:true});
   const paidHistory=suppliers.getByRole('region',{name:'지급내역',exact:true});
@@ -1071,7 +1081,7 @@ test('ERP usability recovery preserves entry drafts and allocates grouped receip
     timings.push({task:'INBOUND',automatedDurationMs:Date.now()-started,injectedInvalidAttempts:1,incorrectCommits:0});expect((await readErpInventory(fixtures.companyA)).balances).toEqual([{quantity:12,value:1200}]);await preview.scrollIntoViewIfNeeded();await ip.screenshot({path:testInfo.outputPath('erp-usability-inbound.png'),fullPage:true});
     const outgoing=await actorFor(browser,testInfo);await login(outgoing,fixtures.accounts.managerA);const op=outgoing.page;op.setDefaultTimeout(65000);await op.goto('/#/erp');started=Date.now();await op.getByRole('button',{name:'출고 등록하기',exact:true}).click();await openErpMovementDetails(op);
     await op.getByRole('combobox',{name:'등록 품목 선택 *',exact:true}).fill('0001');await op.getByRole('option',{name:/0001 · 합성 품목/}).click();await op.getByRole('combobox',{name:'출고 창고 *',exact:true}).selectOption('warehouse');await op.getByRole('combobox',{name:'거래처 *',exact:true}).click();await op.locator('[data-partner="ux-buyer"]').click();await op.getByLabel('출고수량 *',{exact:true}).fill('2');await op.getByRole('combobox',{name:'출고 입금상태 *',exact:true}).selectOption('CREDIT');
-    const mode=op.getByRole('combobox',{name:'1번 금액 입력방식',exact:true});await op.getByLabel('판매단가 (KRW) *',{exact:true}).fill('300');await mode.selectOption('TOTAL');await op.getByLabel('1번 총출고금액',{exact:true}).fill('2000');await mode.selectOption('UNIT');await expect(op.getByLabel('판매단가 (KRW) *',{exact:true})).toHaveValue('300');await mode.selectOption('TOTAL');await expect(op.getByLabel('1번 총출고금액',{exact:true})).toHaveValue('2000');
+    const mode=op.getByRole('combobox',{name:'1번 금액 입력방식',exact:true});await op.getByLabel('판매단가 (KRW) *',{exact:true}).fill('300');await mode.selectOption('TOTAL');await op.getByLabel('1번 총출고금액',{exact:true}).fill('2000');await mode.selectOption('UNIT');await expect(op.getByLabel('판매단가 (KRW) *',{exact:true})).toHaveValue('300');await mode.selectOption('TOTAL');await expect(op.getByLabel('1번 총출고금액',{exact:true})).toHaveValue('2,000');
     await op.getByLabel('1번 총출고금액',{exact:true}).fill('0.001');await op.getByRole('button',{name:'검증·미리보기',exact:true}).click();const alert=op.getByRole('alert').filter({hasText:'총출고금액'});await expect(alert).toBeFocused();await alert.getByRole('button',{name:'1번 품목 수정',exact:true}).click();await expect(op.locator('.erp-movement-line')).toBeFocused();await op.getByLabel('1번 총출고금액',{exact:true}).fill('2000');
     await op.getByRole('button',{name:'검증·미리보기',exact:true}).click();const outPreview=op.getByRole('region',{name:'입출고 미리보기',exact:true});await expect(outPreview.getByRole('heading',{name:'출고 미리보기',exact:true})).toBeFocused();await outPreview.getByRole('checkbox',{name:'수량·단가·거래처와 재고 변동을 확인했습니다.',exact:true}).check();await outPreview.getByRole('button',{name:'출고 확정',exact:true}).click();await expect(outPreview.getByRole('heading',{name:'출고 확정 완료',exact:true})).toBeFocused();
     timings.push({task:'OUTBOUND',automatedDurationMs:Date.now()-started,injectedInvalidAttempts:1,incorrectCommits:0});const inventory=await readErpInventory(fixtures.companyA);expect(inventory.balances).toEqual([{quantity:10,value:1000}]);

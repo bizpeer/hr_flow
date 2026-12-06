@@ -29,7 +29,8 @@ async function planReturnSettlement(tx,parent,job,rows) {
     returnAmount:M.signed(before.billed-doc.billed),receivableBefore:Math.max(0,before.balance),receivableReduction:Math.max(0,before.balance)-Math.max(0,doc.balance),
     receivableAfter:Math.max(0,doc.balance),documentReturnDue:recovery.credit,partnerReceivableAfter:Math.max(0,recovery.partnerBalance),partnerReturnDue:Math.max(0,-recovery.partnerBalance),
     refundable:recovery.refundable,allocationReleased:released,previousExcess:Math.max(0,-before.balance)};
-  return {...allocation,summary,state:data.settlementState,fingerprint:M.hash({data,summary,entries:allocation.entries})};
+  const partnerBalanceBefore=beforeReport.summaries.find(r=>r.partnerId===before.partnerId&&r.currency===before.currency)?.balance||0;
+  return {...allocation,summary,partnerBalanceBefore,partnerBalanceAfter:recovery.partnerBalance,state:data.settlementState,fingerprint:M.hash({data,summary,entries:allocation.entries})};
 }
 function commitReturnSettlement(tx,parent,plan,at){
   if(!plan)return;

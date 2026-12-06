@@ -51,7 +51,7 @@ function inputOf(value) {
   return result;
 }
 function createErpCorrectionService({ db, now = () => new Date() }) {
-  function viewCorrection(job,user){if(isErpAdmin(user))return job;const result={...job};delete result.settlement;return result;}
+  function viewCorrection(job,user){if(isErpAdmin(user))return job;const result={...job};delete result.settlement;if(result.comparison){result.comparison={...result.comparison};delete result.comparison.balance;}return result;}
   async function context(request, reader = db) {
     const user = await authorizeContext({ db, request, reader, now, roles: ['ADMIN'] });
     if (user.companyId !== request.data.companyId) fail('permission-denied', '로그인한 회사에서 처리해 주세요.');
@@ -331,8 +331,9 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
     if(replace&&input.type==='SALES_RETURN')await require('./erp-trade-edit').replacement({job,rows,sources,balance,link,order});
     if (!rows.length) fail('failed-precondition', '반영할 원장 행이 없습니다.');
     const settlement=await require('./erp-return-settlement').planReturnSettlement(tx,parent,job,rows);
-    const fingerprint = M.hash({ input, state, readState, sources, rows, custody:custody.snapshot(),...(settlement?{settlement:settlement.fingerprint}:{}) });
-    return { rows, balances, links, stateRef, state, documentRef, order, fingerprint, custody, settlement };
+    const comparison=await require('./erp-trade-edit').comparison(tx,parent,job,sources[0],rows,settlement);
+    const fingerprint = M.hash({ input, state, readState, sources, rows,...(comparison?{comparison}:{}), custody:custody.snapshot(),...(settlement?{settlement:settlement.fingerprint}:{}) });
+    return { rows, balances, links, stateRef, state, documentRef, order, fingerprint, custody, settlement, comparison };
   }
   return async request => {
     if(request.data?.action==='purchases'){
@@ -362,7 +363,7 @@ function createErpCorrectionService({ db, now = () => new Date() }) {
         if (existing) { if (M.hash(existing.input) !== M.hash(normalized)) fail('already-exists', '처리 ID가 이미 사용 중입니다. 새로 검증해 주세요.'); return { correction: viewCorrection({ id, ...existing },user) }; }
         const job = { id, companyId: user.companyId, input: normalized, status: 'PENDING', createdAt: now().toISOString(), createdBy: user.uid };
         const result = await plan(tx, parent, job);
-        const saved = { ...job, rows: result.rows, fingerprint: result.fingerprint,...(result.settlement?{settlement:result.settlement.summary}:{}) };
+        const saved = { ...job, rows: result.rows, fingerprint: result.fingerprint,...(result.comparison?{comparison:result.comparison}:{}),...(result.settlement?{settlement:result.settlement.summary}:{}) };
         if (Buffer.byteLength(JSON.stringify(saved)) > 850000) fail('resource-exhausted', '처리 자료 크기 제한을 초과했습니다.');
         tx.create(ref, saved); return { correction: viewCorrection(saved,user) };
       }

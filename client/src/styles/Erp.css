@@ -354,3 +354,9 @@
 .erp-shipment-badges [data-status="PARTIAL"] { color: #844000; background: #fff0ce; }
 .erp-shipment-badges [data-status="FULL"] { color: #a0233a; background: #ffe8ec; }
 .erp-shipment-badges [data-status="REFUNDED"] { color: #076345; background: #dcf7eb; }
+
+.erp-trade-changes .erp-table :is(th,td):not(:first-child) { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.erp-trade-changes .erp-table tbody th { background:transparent; text-align:left; white-space:normal; min-width:8rem; }
+.erp-trade-changes .trade-increase { color:#075c9a; font-weight:600; }
+.erp-trade-changes .trade-decrease { color:#ad253b; font-weight:600; }
+.erp-trade-changes .erp-table-scroll { margin-block:12px; }

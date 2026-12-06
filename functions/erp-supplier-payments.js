@@ -154,4 +154,9 @@ async function handle({db,now,context},request,input,parent) {
     return {companyId,asOf:today,rows,partnersForOpening};
   });
 }
-module.exports={handle,supplierPayments,names};
+// Use the same signed, VAT-inclusive balance as the supplier payment screen.
+async function balanceAt(tx,parent,partnerId,currency,date){
+  const [moves,payments]=await Promise.all([read(tx,parent,'erpMovements'),supplierPayments(tx,parent)]);
+  return summarize(purchaseEvents(moves),payments,date).find(r=>r.partnerId===partnerId&&r.currency===currency)?.balance||0;
+}
+module.exports={handle,supplierPayments,names,balanceAt};

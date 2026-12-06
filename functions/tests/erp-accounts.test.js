@@ -61,6 +61,25 @@ test('aging counts UTC calendar days across leap years and omits future financia
   const r=settlementReport(data,'2024-03-01');assert.deepEqual(r.totals,[{currency:'USD',balance:135,refundDue:0}]);assert.equal(r.documents[0].overdueDays,2);assert.equal(r.documents[0].overdueAmount,135);assert.equal(settlementReport(data,'2024-03-02').documents[0].overdueAmount,100);
 });
 test('receivables, bundles and customer custody remain atomic and tenant-scoped',async t=>{try{
+  await t.test('price-only comparison uses real payable and rejects a stale preview after payment',async()=>{
+    await reset(false);
+    const [row]=await post('입고',[line('PART','1','1000000')]);
+    const input={type:'PURCHASE_RETURN',sourceId:row.id,target:{expected:'1',quantity:'1',price:'1500000'},date:'2026-11-12',reason:'단가 정정'};
+    const preview=async id=>(await corrections(req({action:'preview',id,input}))).correction;
+    const first=await preview('before-payment');
+    assert.deepEqual(first.comparison.net,[1000000,1500000]);
+    assert.deepEqual(first.comparison.tax,[100000,150000]);
+    assert.deepEqual(first.comparison.gross,[1100000,1650000]);
+    assert.deepEqual(first.comparison.balance,[1100000,1650000]);
+    const payable=async()=>(await finance(req({action:'supplierReport'}))).rows[0];
+    await finance(req({action:'supplierPost',id:'part-pay',snapshot:(await payable()).snapshot,input:{partnerId:'buyer',currency:'KRW',type:'PAY',amount:'800000',date:'2026-11-12',method:'BANK',notes:''}}));
+    await reject(commit(corrections,first));
+    const fresh=await preview('after-payment');
+    assert.deepEqual(fresh.comparison.balance,[300000,850000]);
+    await commit(corrections,fresh);
+    assert.equal((await payable()).balance,850000);
+    assert.deepEqual([(await stock('part')).quantity,(await stock('part')).value],[1,1500000]);
+  });
   await t.test('trade edits reconcile inventory, tax, receivables and payables exactly once',async()=>{
     await reset();
     const filters={from:'2026-01-01',to:'2026-11-12',partner:'uye',item:'반품'};
@@ -119,6 +138,7 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
       await paidCommit(await paidPreview(row.id,{amount:'110',reference:'paid-'+index}));
     const input={type:'SALES_RETURN',sourceId:ids[3].id,target:{expected:'1',quantity:'1',price:'80'},date:'2026-11-12',reason:'단가 정정'};
     const {correction}=await corrections(req({action:'preview',id:'edit-paid',input}));
+    assert.deepEqual(correction.comparison.balance,[0,-22]);
     await commit(corrections,correction);
     const detail=()=>finance(req({action:'shipmentDetail',documentId:doc.id}));
     const d=await detail();

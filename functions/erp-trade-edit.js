@@ -87,4 +87,23 @@ async function purchases(tx,parent,filters){
   }
   return {rows:rows.slice(offset,offset+30),more:rows.length>offset+30};
 }
-module.exports={targetInput,replacement,purchases};
+// Compare the remaining portion of the original line to the final posting. Keep
+// the same cumulative rounding as returns, including total-entry and foreign sales.
+async function comparison(tx,parent,job,source,rows,settlement){
+  const {target,date}=job.input;
+  if(!target)return null;
+  const currency=source.currency,scale=['KRW','JPY'].includes(currency)?1:100;
+  const remaining=value=>M.allocation(Math.round(value*scale),source.quantityScaled-target.expected,target.expected,source.quantityScaled);
+  const net=remaining(source.supply),tax=remaining(source.tax);
+  const posted=rows.filter(row=>!row.bundleParentId);
+  const delta=(field,refund)=>posted.reduce((sum,r)=>M.signed(sum+Math.round((r[field]||0)*scale)-Math.round((r[refund]||0)*scale)),0);
+  const nextNet=M.signed(net+delta('supply','refundSupply')),nextTax=M.signed(tax+delta('tax','refundTax'));
+  const gross=M.signed(net+tax),nextGross=M.signed(nextNet+nextTax);
+  const sale=source.direction==='출고';
+  const before=sale?settlement.partnerBalanceBefore:await require('./erp-supplier-payments').balanceAt(tx,parent,source.partnerId,currency,date);
+  const after=sale?settlement.partnerBalanceAfter:M.signed(before+nextGross-gross);
+  return {sale,currency,scale,unit:source.unit,partnerName:source.partnerName||'',date,
+    quantity:[target.expected,target.quantity],price:[source.priceScaled,target.quantity?target.price:source.priceScaled],
+    net:[net,nextNet],tax:[tax,nextTax],gross:[gross,nextGross],balance:[before,after]};
+}
+module.exports={targetInput,replacement,purchases,comparison};
