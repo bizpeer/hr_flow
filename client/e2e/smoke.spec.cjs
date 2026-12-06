@@ -215,6 +215,7 @@ async function createExpense(actor, file, label) {
   await actor.page.locator('#expense-title').fill(title);
   await actor.page.locator('#expense-category').selectOption('비품/소모품');
   await actor.page.locator('#expense-amount').fill('1200');
+  await expect(actor.page.locator('#expense-amount')).toHaveValue('1,200');
   await actor.page.locator('#expense-date').fill(kstDate());
   await actor.page.locator('#expense-description').fill('실제 회사 자료가 없는 자동 점검용 첨부입니다.');
   await actor.page.locator('#expense-file').setInputFiles(file);
@@ -1091,10 +1092,12 @@ test('ERP usability recovery preserves entry drafts and allocates grouped receip
     await lookup.click();
     const picker=page.getByRole('combobox',{name:'조회 거래처',exact:true});
     await picker.fill('용성');
-    await page.getByRole('option',{name:/ux-buyer · 사용성 거래처/}).click();
+    const matches=page.getByRole('listbox',{name:'거래처 검색 결과'});
+    await expect(matches.getByRole('option')).toHaveCount(2);
+    await matches.getByRole('option',{name:/사용성 거래처/}).click();
     await expect(picker).toHaveValue('ux-buyer · 사용성 거래처');
     await picker.fill('전체');
-    await page.getByRole('option',{name:'전체 거래처',exact:true}).click();
+    await matches.getByRole('option',{name:'전체 거래처',exact:true}).click();
     await lookup.click();
     await page.getByRole('button',{name:'수금 등록·기존 수금 재사용',exact:true}).click();const form=page.getByRole('region',{name:'통합 수금 등록',exact:true});await expect(form).toHaveAttribute('aria-busy','false');started=Date.now();
     await form.getByLabel('수금 거래처',{exact:true}).selectOption('ux-buyer');await form.getByLabel('새 입금액 *',{exact:true}).fill('1,100');await form.getByLabel('입금 참조번호',{exact:true}).fill('UX-RECEIPT');await form.getByLabel('입금 확인 메모 *',{exact:true}).fill('합성 입금 확인');await form.getByRole('button',{name:'기일순 자동배분',exact:true}).click();await expect(form.getByLabel(`수금 배분액 ${sale.documentNo}`,{exact:true})).toHaveValue('1,100');
