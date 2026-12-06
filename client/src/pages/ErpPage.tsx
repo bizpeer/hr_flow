@@ -1,3 +1,4 @@
+import {ErpDecimalInput} from '../components/ErpDecimalInput';
 import {ErpPurchases} from '../components/ErpPurchases';
 import { ErpWorkQueue } from '../components/ErpWorkQueue';
 import { ErpInventoryPanel } from '../components/ErpInventoryPanel';
@@ -103,7 +104,7 @@ function MasterEditor({ companyId, kind, record, onClose, onSaved }: {
           <span>{field.label}{kind !== 'warehouses' && !record && field.key === 'code' ? ' (자동 배정)' : field.required ? ' *' : ''}</span>
           {field.options ? <select className="wf-input" value={values[field.key]} onChange={e => setValues(current => ({ ...current, [field.key]: e.target.value }))}>
             {field.options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select> : <input ref={index === 0 ? first : undefined} className="wf-input" value={values[field.key]} required={field.required && !(kind !== 'warehouses' && !record && field.key === 'code')}
+          </select> : field.numeric ? <ErpDecimalInput className="wf-input" required={field.required} min={0} max={1e9} step="0.0001" value={values[field.key]||''} onValue={raw=>setValues(current=>({...current,[field.key]:raw}))}/> : <input ref={index === 0 ? first : undefined} className="wf-input" value={values[field.key]} required={field.required && !(kind !== 'warehouses' && !record && field.key === 'code')}
             placeholder={kind !== 'warehouses' && !record && field.key === 'code' ? '비워 두면 저장 시 자동 배정' : undefined}
             type={field.numeric ? 'number' : field.key === 'email' ? 'email' : 'text'} min={field.numeric ? 0 : undefined}
             max={field.numeric ? 1e9 : undefined} step={field.numeric ? '0.0001' : undefined} maxLength={field.max}

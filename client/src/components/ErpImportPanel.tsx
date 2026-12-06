@@ -1,3 +1,4 @@
+import {ErpDecimalInput} from './ErpDecimalInput';
 import { useEffect, useRef, useState } from 'react';
 import { Download, Upload, FileCheck2, RefreshCw, Pencil, Check, AlertCircle, Sparkles } from 'lucide-react';
 import { ErpBootstrapConfirmation, ErpBootstrapBackupResult, ErpLedgerComparisonTable } from './ErpBootstrapConfirmation';
@@ -805,12 +806,12 @@ export function ErpImportPanel({ companyId, onInventory }: { companyId: string; 
                               value={rowEditValues.quantity || ''}
                               onChange={e => setRowEditValues(v => ({ ...v, quantity: e.target.value }))}
                             />
-                            <input
+                            <ErpDecimalInput
                               className="wf-input"
                               placeholder="단가"
-                              type="number"
+
                               value={rowEditValues.price || ''}
-                              onChange={e => setRowEditValues(v => ({ ...v, price: e.target.value }))}
+                              onValue={raw => setRowEditValues(v => ({ ...v, price: raw }))}
                             />
                           </div>
                         ) : (

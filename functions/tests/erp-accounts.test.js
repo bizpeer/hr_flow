@@ -77,6 +77,9 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     const fresh=await preview('after-payment');
     assert.deepEqual(fresh.comparison.balance,[300000,850000]);
     await commit(corrections,fresh);
+    const control=require('../erp-control-service').createErpControlService({db,now});
+    const history=await control(req({action:'history'}));
+    assert.deepEqual(history.rows.find(r=>r.trade)?.trade.comparison.balance,[300000,850000]);
     assert.equal((await payable()).balance,850000);
     assert.deepEqual([(await stock('part')).quantity,(await stock('part')).value],[1,1500000]);
   });

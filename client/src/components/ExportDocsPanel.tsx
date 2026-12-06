@@ -1,3 +1,4 @@
+import {ExportPriceInput} from './ErpDecimalInput';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Boxes, CheckCircle2, Download, ExternalLink, Eye, FileSpreadsheet,
@@ -1459,18 +1460,18 @@ export function ExportDocsPanel({
                         />
                       </td>
                       <td className="p-2">
-                        <input
+                        <ExportPriceInput
                           aria-label={`품목 ${idx + 1} 단가`}
-                          type="number"
+
                           min={0}
                           step="0.01"
                           className="ol-input"
                           value={row.unitPrice}
-                          onChange={e =>
+                          onValue={raw =>
                             setBundle(p => ({
                               ...p,
                               items: p.items.map((r, i) =>
-                                i === idx ? { ...r, unitPrice: Number(e.target.value) || 0 } : r,
+                                i === idx ? { ...r, unitPrice: raw } : r,
                               ),
                             }))
                           }

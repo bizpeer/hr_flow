@@ -1,3 +1,4 @@
+import {ErpDecimalInput} from './ErpDecimalInput';
 import {useEffect,useRef,useState} from 'react';
 import {erpFinance as api,erpMoney as money} from '../services/erpAccountService';
 import type {RecoveryInput,RecoveryJob,ShipmentDetail} from '../services/erpAccountService';
@@ -29,7 +30,7 @@ export function ErpRecoveryPanel({companyId,detail,onSaved,onStatements}:{compan
     });}}>
       <fieldset className="erp-form-fields" disabled={busy||job?.status==='COMMITTED'}>
         <label className="wf-field"><span>정산 처리일 *</span><input className="wf-input" required type="date" value={input.date} onChange={e=>change({date:e.target.value})}/></label>
-        <label className="wf-field"><span>{mode==='RELEASE'?'해제할 금액':'실제 지급한 환불액'} *</span><input className="wf-input" required inputMode="decimal" value={input.amount} onChange={e=>change({amount:e.target.value})}/></label>
+        <label className="wf-field"><span>{mode==='RELEASE'?'해제할 금액':'실제 지급한 환불액'} *</span><ErpDecimalInput className="wf-input" required inputMode="decimal" value={input.amount} onValue={raw =>change({amount:raw})}/></label>
         <button className="wf-btn" type="button" onClick={()=>change({amount:String(limit/(['KRW','JPY'].includes(doc.currency)?1:100))})}>{mode==='REFUND'?'전액 환불 입력':'가능 금액 전액 입력'}</button>
         {mode==='REFUND'&&<><label className="wf-field"><span>환불 방법</span><select className="wf-input" value={input.method} onChange={e=>change({method:e.target.value})}><option value="BANK">은행 송금</option><option value="CASH">현금</option><option value="CARD">카드 취소</option><option value="OTHER">기타</option></select></label><label className="wf-field"><span>환불 참조번호</span><input className="wf-input" maxLength={100} value={input.reference} onChange={e=>change({reference:e.target.value})}/></label></>}
         <label className="wf-field erp-form-wide"><span>정산 처리 사유 *</span><textarea className="wf-input" aria-label="정산 처리 사유 *" required maxLength={500} rows={2} value={input.notes} onChange={e=>change({notes:e.target.value})}/></label>

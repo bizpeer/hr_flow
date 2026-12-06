@@ -1,7 +1,7 @@
 import type {Correction} from '../services/erpLedgerService';
 import {tradeChanges} from '../utils/erpTradeChanges';
 
-export function ErpTradeChanges({job}:{job:Correction}){
+export function ErpTradeChanges({job}:{job:Pick<Correction,'comparison'|'rows'|'status'>}){
   if(!job.comparison)return null;
   const data=job.comparison,changes=tradeChanges(data,job.rows);
   return <section className="wf-panel erp-trade-changes" aria-label="거래 변경 비교">

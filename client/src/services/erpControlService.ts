@@ -1,3 +1,5 @@
+import type {Correction} from './erpLedgerService';
+type Trade=Pick<Correction,'comparison'|'rows'|'status'>;
 import {httpsCallable} from 'firebase/functions';
 import {functions} from '../firebase';
 import {erpScope} from './erpLedgerService';
@@ -10,14 +12,14 @@ export interface ClosePlan {companyId:string;month:string;revision:number;status
 export interface CloseAlerts {pendingCount:number;overdueCount:number;hasMore:boolean;checkedAt:string}
 export interface CloseState {revision:number;closedThrough:string;lastClosedMonth:string}
 export interface ErpOperator {uid:string;name:string;email:string;role:string;status:string;access:ErpAccess}
-export interface Approval {id:string;domain:string;requestedBy:string;requesterName:string;status:string;createdAt:string;date:string;reason:string;decidedBy?:string;decisionReason?:string;summary:Record<string,unknown>[]}
+export interface Approval {trade?:Trade;id:string;domain:string;requestedBy:string;requesterName:string;status:string;createdAt:string;date:string;reason:string;decidedBy?:string;decisionReason?:string;summary:Record<string,unknown>[]}
 export interface ChecklistItem {key:string;label:string;checked:boolean;note:string;checkedBy:string|null;checkedByName:string|null;checkedAt:string|null}
 export interface Evidence {id:string;name:string;mimeType:string;size:number;sha256:string;uploadedAt:string;uploadedByName:string}
 export interface CloseChecklist {companyId:string;month:string;revision:number;items:ChecklistItem[];evidence:Evidence[];noEvidenceReason:string}
 export interface ApprovalAlerts {pendingCount:number;hasMore:boolean;checkedAt:string;items:{id:string;requesterName:string;domain:string;createdAt:string;date:string}[]}
 export interface Archive {id:string;month:string;version:number;closedAt:string;closedByName:string;reason:string;inventoryValue:number;salesKRW:number;purchasesKRW:number;pendingCount:number;files:{name:string;mimeType:string;size:number;sha256:string}[];checklist?:CloseChecklist}
 export interface Change {path:string;before:Record<string,unknown>|null;after:Record<string,unknown>|null}
-export interface History {authorization?:'ERP_MANAGER_DIRECT';id:string;at:string;actorName:string;action:string;domain:string;reason:string;approvedBy:string|null;requestedBy:string;changes:Change[]}
+export interface History {trade?:Trade;authorization?:'ERP_MANAGER_DIRECT';id:string;at:string;actorName:string;action:string;domain:string;reason:string;approvedBy:string|null;requestedBy:string;changes:Change[]}
 export interface ClosePreview {revision:number;version:number;checklist:CloseChecklist;checklistReady:boolean;dashboard:{month:string;snapshot:string;inventoryValue:number;salesKRW:number;purchasesKRW:number;pendingCount:number}}
 const callable=httpsCallable<Record<string,unknown>,unknown>(functions,'manageErpControl',{timeout:300000});
 export async function erpControl<T>(companyId:string,action:string,data:Record<string,unknown>={}):Promise<T>{

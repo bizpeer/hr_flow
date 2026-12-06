@@ -1,3 +1,4 @@
+import {ErpDecimalInput} from './ErpDecimalInput';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -100,8 +101,8 @@ function DraftEditor({ companyId, document, items, partners, busy, onSave, onIss
         }}><option value="">품목 선택</option>{items.filter(row => row.active).map(row => <option key={row.id} value={row.id}>{row.code} · {row.name}</option>)}
           {line.itemId && !items.some(row => row.id === line.itemId) && <option value={line.itemId}>{preview?.rows[index]?.description || '저장된 품목'}</option>}</select></label>
           {([['description', '영문 품목명 *', 'text'], ['quantity', '수량 *', 'number'], ['price', '단가 *', 'number'], ['taxRate', '세율 (10% = 0.1) *', 'number']] as const).map(([key, label, type]) =>
-            <label className="wf-field" key={key}><span>{label}</span><input className="wf-input" type={type} required maxLength={200} min={key === 'quantity' ? '0.0001' : '0'} max={key === 'taxRate' ? '1' : undefined} step={key === 'taxRate' ? '0.000001' : '0.0001'} value={line[key] || ''}
-              onChange={event => change({ lines: form.lines.map((row, i) => i === index ? { ...row, [key]: event.target.value } : row) })} /></label>)}
+            <label className="wf-field" key={key}><span>{label}</span>{key==='price'?<ErpDecimalInput className="wf-input" required min={0} step="0.0001" value={line.price||''} onValue={price=>change({lines:form.lines.map((row,i)=>i===index?{...row,price}:row)})}/>:<input className="wf-input" type={type} required maxLength={200} min={key === 'quantity' ? '0.0001' : '0'} max={key === 'taxRate' ? '1' : undefined} step={key === 'taxRate' ? '0.000001' : '0.0001'} value={line[key] || ''}
+              onChange={event => change({ lines: form.lines.map((row, i) => i === index ? { ...row, [key]: event.target.value } : row) })} />}</label>)}
           <label className="wf-field"><span>과세구분</span><select className="wf-input" value={line.taxType} onChange={event => change({ lines: form.lines.map((row, i) => i === index ? { ...row, taxType: event.target.value, taxRate: event.target.value === '과세' ? '0.1' : '0' } : row) })}>{['과세', '영세', '면세'].map(value => <option key={value}>{value}</option>)}</select></label>
           <label className="wf-field"><span>단가 기준</span><select className="wf-input" value={line.priceBasis} onChange={event => change({ lines: form.lines.map((row, i) => i === index ? { ...row, priceBasis: event.target.value } : row) })}><option>세금별도</option><option>세금포함</option></select></label>
           <label className="wf-field"><span>행 비고 (영문)</span><input className="wf-input" maxLength={200} value={line.notes} onChange={event => change({ lines: form.lines.map((row, i) => i === index ? { ...row, notes: event.target.value } : row) })} /></label>

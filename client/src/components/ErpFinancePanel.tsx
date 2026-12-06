@@ -1,3 +1,4 @@
+import {ErpDecimalInput} from './ErpDecimalInput';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { erpFinance as api, erpMoney, erpToday } from '../services/erpAccountService';
 import type { CollectionJob, SettlementReport } from '../services/erpAccountService';
@@ -39,7 +40,7 @@ function DepositForm({companyId,report,debt,close,saved}:{
     <h3 ref={heading} tabIndex={-1}>{debt.partnerName} 입금 등록</h3>
     <fieldset disabled={busy||!!job?.summary.canCommit} className="erp-form-fields" onChange={reset}>
       <label className="wf-field">입금일<input className="wf-input" type="date" required max={erpToday()} value={day} onChange={e=>setDay(e.target.value)}/></label>
-      <label className="wf-field">입금액 ({debt.currency==='KRW'?'원':debt.currency})<input className="wf-input" inputMode="decimal" required value={amount} onChange={e=>setAmount(e.target.value)}/></label>
+      <label className="wf-field">입금액 ({debt.currency==='KRW'?'원':debt.currency})<ErpDecimalInput className="wf-input" inputMode="decimal" required value={amount} onValue={raw =>setAmount(raw)}/></label>
       <details className="erp-form-wide"><summary>입금 방법·메모·원장 반영일</summary>
         <div className="erp-form-fields">
           <label className="wf-field">입금 방법<select className="wf-input" value={method} onChange={e=>setMethod(e.target.value)}>

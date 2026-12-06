@@ -1,3 +1,4 @@
+import {ErpDecimalInput} from './ErpDecimalInput';
 import {useEffect,useRef,useState} from 'react';
 import {erpFinance,erpMoney,erpToday} from '../services/erpAccountService';
 import type {SupplierPayment,SupplierReport,SupplierRow,SupplierInput} from '../services/erpAccountService';
@@ -48,7 +49,7 @@ function SupplierEntry({companyId,row,source,onSaved,onBusy,close}:Selection&{
     <fieldset disabled={busy||review} className="erp-form-fields" onChange={()=>setError('')}>
       <label className="wf-field">{source?'취소일':type==='PAY'?'지급일':'환급일'}<input className="wf-input" type="date" required min={source?.date||'2000-01-01'} max={erpToday()} value={date} onChange={e=>setDate(e.target.value)}/></label>
       {source?<label className="wf-field">취소 사유 (필수)<input className="wf-input" required maxLength={300} value={notes} onChange={e=>setNotes(e.target.value)}/></label>:<>
-        <label className="wf-field">{type==='PAY'?'지급액':'환급 수령액'} ({unit(currency)})<input className="wf-input" inputMode="decimal" required value={amount} onChange={e=>setAmount(e.target.value)}/></label>
+        <label className="wf-field">{type==='PAY'?'지급액':'환급 수령액'} ({unit(currency)})<ErpDecimalInput className="wf-input" inputMode="decimal" required value={amount} onValue={raw =>setAmount(raw)}/></label>
         <button type="button" className="wf-btn" onClick={()=>{setAmount(String(Math.abs(row.balance)/scale));setError('');}}>잔액 전액 입력</button>
         <details className="erp-form-wide"><summary>지급 방법·메모</summary>
           <div className="erp-form-fields">
@@ -174,7 +175,7 @@ function OpeningEntry({companyId,report,busy,onBusy,onSaved}:{companyId:string;r
           </select></label>
           <label className="wf-field">미지급 이관 기준일<input className="wf-input" type="date" required min="2000-01-01" max={report.asOf} value={date} onChange={e=>setDate(e.target.value)}/></label>
           <label className="wf-field">이관 통화<select className="wf-input" value={currency} onChange={e=>setCurrency(e.target.value)}>{['KRW','USD','EUR','JPY','CNY'].map(c=><option key={c}>{c}</option>)}</select></label>
-          <label className="wf-field">기초 미지급잔액<input className="wf-input" inputMode="decimal" required value={amount} onChange={e=>setAmount(e.target.value)}/></label>
+          <label className="wf-field">기초 미지급잔액<ErpDecimalInput className="wf-input" inputMode="decimal" required value={amount} onValue={raw =>setAmount(raw)}/></label>
           <label className="wf-field">이관 메모 (선택)<input className="wf-input" maxLength={300} value={notes} onChange={e=>setNotes(e.target.value)}/></label>
         </div>
         {existing!==0&&<p role="alert">이미 {erpMoney(existing,currency)} {currency} 이관했습니다. 정정은 정정·취소 및 전체 처리 이력에서 기존 이관을 취소한 후 진행하세요.</p>}

@@ -1,7 +1,7 @@
 import type {CorrectionRow,TradeComparison} from '../services/erpLedgerService';
 
 export function groupDecimal(raw:string){
-  return raw.replace(/^\d+/,digits=>digits.replace(/\B(?=(\d{3})+(?!\d))/g,','));
+  return raw.replace(/^-?\d+/,digits=>digits.replace(/\B(?=(\d{3})+(?!\d))/g,','));
 }
 
 const format=new Intl.NumberFormat('ko-KR',{maximumFractionDigits:4});

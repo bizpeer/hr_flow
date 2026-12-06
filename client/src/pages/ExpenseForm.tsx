@@ -1,7 +1,8 @@
+import {ErpDecimalInput} from '../components/ErpDecimalInput';
 import { Button, Input, PageTitle, Panel, Select, StatusBadge, Textarea } from '../components/ui';
 import React, { useState, useEffect } from 'react';
-import { 
-  UploadCloud, CheckCircle, FileText, History, AlertCircle, Send, Loader2, DollarSign, X, Trash2, Edit, Clock, Calendar 
+import {
+  UploadCloud, CheckCircle, FileText, History, AlertCircle, Send, Loader2, DollarSign, X, Trash2, Edit, Clock, Calendar
 } from 'lucide-react';
 import { addDoc, collection, query, where, onSnapshot, doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -36,7 +37,7 @@ export const ExpenseForm: React.FC = () => {
   const [description, setDescription] = useState('');
   const [fileName, setFileName] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [requests, setRequests] = useState<ExpenseRequest[]>([]);
@@ -57,11 +58,11 @@ export const ExpenseForm: React.FC = () => {
       where('companyId', '==', userData?.companyId || ''),
       where('userId', '==', user.uid)
     );
-    
+
     const unsubscribe = onSnapshot(q, (snap) => {
       const allReqs = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as ExpenseRequest));
       // 클라이언트 사이드에서 생성일 기준 내림차순 정렬 (인덱스 에러 방지)
-      const sorted = [...allReqs].sort((a, b) => 
+      const sorted = [...allReqs].sort((a, b) =>
         new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
       );
       setRequests(sorted);
@@ -79,8 +80,8 @@ export const ExpenseForm: React.FC = () => {
   }, [user?.uid, userData?.companyId, authLoading]);
 
   // 필터링된 내역 계산
-  const filteredRequests = filterMonth === 'all' 
-    ? requests 
+  const filteredRequests = filterMonth === 'all'
+    ? requests
     : requests.filter(req => req.date.substring(0, 7) === filterMonth);
 
   // 최근 12개월 목록 생성 (필터용)
@@ -88,9 +89,9 @@ export const ExpenseForm: React.FC = () => {
   const monthOptions = Array.from({ length: 13 }, (_, i) => {
     if (i === 12) return { value: 'all', label: '전체 보기' };
     const d = new Date(monthStart.getFullYear(), monthStart.getMonth() - i, 1);
-    return { 
-      value: format(d, 'yyyy-MM'), 
-      label: format(d, 'yyyy년 MM월') 
+    return {
+      value: format(d, 'yyyy-MM'),
+      label: format(d, 'yyyy년 MM월')
     };
   });
 
@@ -102,7 +103,7 @@ export const ExpenseForm: React.FC = () => {
       // 0. 초기화: undefined 방지를 위해 기본값 보장
       let finalPath = editingRequest?.attachmentPath || '';
       let finalName = fileName || editingRequest?.attachmentName || '';
-      
+
       // 1. 파일 업로드 로직 (새 파일이 선택된 경우에만)
       if (selectedFile) {
         const uploaded = await uploadCompanyAttachment('expenses', selectedFile);
@@ -140,7 +141,7 @@ export const ExpenseForm: React.FC = () => {
       } else {
         // 신규 등록
         if (!userData?.companyId) throw new Error("회사 정보(companyId)가 없습니다. 다시 로그인해 주세요.");
-        
+
         await addDoc(collection(db, 'expenses'), {
           ...payload,
           createdAt: new Date().toISOString(),
@@ -148,7 +149,7 @@ export const ExpenseForm: React.FC = () => {
         });
         setIsSuccess(true);
       }
-      
+
       // 폼 초기화 (수정/신규 공통)
       setTitle('');
       setAmount('');
@@ -156,7 +157,7 @@ export const ExpenseForm: React.FC = () => {
       setDescription('');
       setFileName('');
       setSelectedFile(null);
-      
+
     } catch (error) {
       console.error('Submit/Update Error Detailed:', error);
       const errorMsg = (error as Error).message;
@@ -171,12 +172,12 @@ export const ExpenseForm: React.FC = () => {
       alert('승인 대기 중인 안건만 수정할 수 있습니다.');
       return;
     }
-    
+
     // 수정을 위해 폼 데이터 채우기
     setIsEditing(true);
     setEditingId(req.id);
     setEditingRequest(req); // 원본 데이터 보관
-    
+
     setTitle(req.title);
     setAmount(req.amount.toString());
     setDate(req.date);
@@ -184,10 +185,10 @@ export const ExpenseForm: React.FC = () => {
     setDescription(req.description);
     setFileName(req.attachmentName || '');
     setSelectedFile(null); // 기존 파일은 URL로 유지
-    
+
     // 모달 닫기 (모달을 통해 진입했을 경우)
     setSelectedRequest(null);
-    
+
     // 페이지 상단 폼으로 스크롤 이동
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -210,9 +211,9 @@ export const ExpenseForm: React.FC = () => {
       alert('승인 대기 중인 안건만 삭제할 수 있습니다.');
       return;
     }
-    
+
     if (!window.confirm('이 신청 건을 삭제하시겠습니까?')) return;
-    
+
     try {
       await deleteDoc(doc(db, 'expenses', id));
       alert('삭제되었습니다.');
@@ -244,7 +245,7 @@ export const ExpenseForm: React.FC = () => {
   return (
     <div className="expense-screen wf-page">
       <div className="request-content">
-        
+
         {/* Header */}
         <header className="request-page-head">
           <div>
@@ -254,7 +255,7 @@ export const ExpenseForm: React.FC = () => {
             </div>
             <p className="request-description">지출 내역과 영수증을 제출하고 처리 상태를 확인하세요.</p>
           </div>
-          
+
           <Panel className="wf-panel request-stat request-stat-selected expense-pending">
             <div>
               <span>승인 대기</span>
@@ -266,10 +267,10 @@ export const ExpenseForm: React.FC = () => {
         </header>
 
         <div className="request-main-grid">
-          
+
           {/* 신청 폼 */}
           <Panel as="section" className="wf-panel request-form-panel" aria-label="지출결의 작성">
-              
+
               {isSuccess ? (
                 <div className="expense-success" role="status">
                   <CheckCircle aria-hidden="true" />
@@ -329,9 +330,9 @@ export const ExpenseForm: React.FC = () => {
                     <div className="wf-field">
                       <label htmlFor="expense-amount">금액 (원) <span aria-hidden="true">*</span></label>
                       <div className="expense-amount-field">
-                        <Input
-                          id="expense-amount" type="number" required min="1"
-                          value={amount} onChange={(e) => setAmount(e.target.value)}
+                        <ErpDecimalInput
+                          id="expense-amount"  required min="1" step="1"
+                          value={amount} onValue={raw => setAmount(raw)}
                           placeholder="0"
                           className="wf-input"
                         />
@@ -373,7 +374,7 @@ export const ExpenseForm: React.FC = () => {
                   </div>
 
                   <Button
-                    type="submit" 
+                    type="submit"
                     disabled={isSubmitting}
                     className="wf-btn wf-btn-primary request-submit"
                   >
@@ -395,7 +396,7 @@ export const ExpenseForm: React.FC = () => {
                     <History aria-hidden="true" />
                     나의 신청 내역
                   </h2>
-                  
+
                   {/* 월별 필터 UI */}
                   <div className="expense-month-filter">
                     <label htmlFor="expense-filter-month" className="request-sr-only">신청 내역 조회 월</label>
@@ -426,8 +427,8 @@ export const ExpenseForm: React.FC = () => {
                     </thead>
                     <tbody>
                        {filteredRequests.map((req) => (
-                          <tr 
-                            key={req.id} 
+                          <tr
+                            key={req.id}
                             onClick={() => setSelectedRequest(req)}
                             className="expense-record"
                           >
@@ -447,7 +448,7 @@ export const ExpenseForm: React.FC = () => {
                                       req.status === 'REJECTED' ? 'wf-status-error' :
                                       'wf-status-warning'
                                    }`}>
-                                      {req.status === 'APPROVED' ? '승인' : 
+                                      {req.status === 'APPROVED' ? '승인' :
                                        req.status === 'REJECTED' ? '반려' : '대기'}
                                    </StatusBadge>
                              </td>
@@ -540,7 +541,7 @@ export const ExpenseForm: React.FC = () => {
                  {/* 첨부파일 섹션 */}
                  <div className="expense-detail-attachment wf-field">
                     <span>첨부 증빙 자료</span>
-                    
+
                     {(selectedRequest.attachmentPath || selectedRequest.attachmentUrl) ? (
                        <SecureAttachment category="expenses" documentId={selectedRequest.id} name={selectedRequest.attachmentName} version={selectedRequest.attachmentPath} preview />
                     ) : (
