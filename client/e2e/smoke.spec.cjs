@@ -1497,7 +1497,15 @@ test('ERP warehouse transfers allocate to three warehouses, validate stock, comm
   for (const name of ['본사', '연구소', '상품구성']) await panel.getByRole('checkbox', { name, exact: true }).check();
   await panel.getByLabel('이동일', { exact: true }).fill('2026-11-02');
   await panel.getByLabel('이동 사유', { exact: true }).fill('합성 기초재고 창고별 배분');
-  await panel.getByRole('button', { name: '출발 재고 불러오기', exact: true }).click();
+  const search = panel.getByLabel('이동 품목 검색', { exact: true });
+  await search.fill('no-such-stock');
+  await expect(panel.getByText('일치하는 품목이 없습니다.')).toBeVisible({ timeout: 65000 });
+  await search.fill('001');
+  const add = panel.getByRole('button', { name: /0001.*추가/ });
+  await add.click();
+  await panel.getByRole('button', { name: '0001 선택 취소' }).click();
+  await add.click();
+  await search.fill('다른 품목');
   const head = panel.getByRole('textbox', { name: '0001 본사 이동수량', exact: true });
   await expect(head).toBeVisible({ timeout: 65000 }); await head.fill('11');
   const previewButton = panel.getByRole('button', { name: '창고 이동 미리보기', exact: true });
