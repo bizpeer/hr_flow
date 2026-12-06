@@ -12,7 +12,12 @@ function recoveryBalances(data,report,to){
   const totals=new Map(),get=id=>{if(!totals.has(id))totals.set(id,{released:0,refunded:0,original:0});return totals.get(id);};
   for(const row of data.settlements)if(row.type==='RELEASE'&&row.recoveryDocumentId&&row.date<=to&&!cancelled.has(row.receiptId)){const v=get(row.recoveryDocumentId);v.released=M.signed(v.released+row.releasedAmountMinor);}
   for(const row of data.paid)if(row.type==='REFUND'&&row.recoveryDocumentId&&row.date<=to&&!cancelled.has(row.id)){const v=get(row.recoveryDocumentId);v.refunded=M.signed(v.refunded+row.amountMinor);}
-  for(const row of data.events)if(row.documentId&&row.kind==='SALE'&&row.date<=to){const v=get(row.documentId);v.original=M.signed(v.original+row.gross);}
+  // A replacement reverses and reposts the retained units. Only a genuine increase
+  // raises the gross amount against which subsequent refunds are measured.
+  const prior=new Map((data.movements||[]).filter(r=>r.replacedBy&&r.date<=to).map(r=>[r.replacedBy,minor(r.refundTotal,r.currency)]));
+  for(const row of data.events)if(row.documentId&&row.kind==='SALE'&&row.date<=to){
+    const v=get(row.documentId);v.original=M.signed(v.original+Math.max(0,row.gross-(prior.get(row.id)||0)));
+  }
   const groups=new Map(report.summaries.map(r=>[`${r.partnerId}:${r.currency}`,r])),result=new Map();
   for(const doc of report.documents){
     const {released=0,refunded=0,original=0}=totals.get(doc.id)||{},group=groups.get(`${doc.partnerId}:${doc.currency}`);

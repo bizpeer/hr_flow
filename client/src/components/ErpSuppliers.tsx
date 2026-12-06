@@ -75,6 +75,7 @@ export function ErpSuppliers({companyId}:{companyId:string}) {
   const [report,setReport]=useState<SupplierReport|null>(null),[error,setError]=useState(''),[message,setMessage]=useState('');
   const [selected,select]=useState<Selection|null>(null);
   const [from,setFrom]=useState(''),[to,setTo]=useState(erpToday),[partner,setPartner]=useState('');
+  const [history,setHistory]=useState(false);
   const [limit,setLimit]=useState(50),[auditKey,setAuditKey]=useState('');
   function refresh(notice=''){
     setMessage(notice);setReport(null);setError('');select(null);setAuditKey('');setLimit(50);reload(v=>v+1);
@@ -107,7 +108,8 @@ export function ErpSuppliers({companyId}:{companyId:string}) {
             <td>{r.snapshot?<button className="wf-btn" disabled={busy||!!selected} onClick={()=>start(r)}>지급 등록</button>:'거래처 연결 필요'}</td></tr>)}</tbody>
         </table>}
       </section>
-      <section className="wf-panel" aria-label="지급내역">
+      <button type="button" className="wf-btn" aria-expanded={history} onClick={()=>setHistory(v=>!v)}>{history?'지급내역 접기':'지급내역 조회'}</button>
+      {history&&<section className="wf-panel" aria-label="지급내역">
         <h2 className="wf-section-title">지급내역</h2>
         <div className="erp-form-fields" onChange={()=>setLimit(50)}>
           <label className="wf-field">지급 시작일<input className="wf-input" type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label>
@@ -124,7 +126,7 @@ export function ErpSuppliers({companyId}:{companyId:string}) {
           </table>
           {limit<payments.length&&<button className="wf-btn" onClick={()=>setLimit(v=>v+50)}>더 보기 ({limit}/{payments.length})</button>}
         </>}
-      </section>
+      </section>}
       <section className="wf-panel" aria-label="기타 지급 관리">
         {!!credits.length&&<details><summary>환급받을 금액 ({credits.length}건)</summary>
           {credits.map(r=><p key={keyOf(r)}>{r.partnerName} · {money(-r.balance,r.currency)} <button className="wf-btn" disabled={busy||!!selected||!r.snapshot} onClick={()=>start(r)}>환급 수령 등록</button></p>)}

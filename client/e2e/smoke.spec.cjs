@@ -734,6 +734,7 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   const suppliers=actor.page.getByRole('region',{name:'매입대금·미지급금',exact:true});
   const paidHistory=suppliers.getByRole('region',{name:'지급내역',exact:true});
   await expect(suppliers.getByText('남은 미지급금이 없습니다.')).toBeVisible({timeout:65000});
+  await suppliers.getByRole('button',{name:'지급내역 조회',exact:true}).click();
   await expect(paidHistory).toContainText('2,200원');
   const supplierResult=await call('manageErpFinance',{action:'supplierReport'});
   const paidSupplier=supplierResult.rows.find(r=>r.partnerName==='직접 거래처');
@@ -827,11 +828,12 @@ test('ERP manual inbound and outbound preserve receipt prices, value inventory a
   await cards.getByRole('link',{name:/미지급금 관리/}).getByText('1,500원',{exact:true}).click({timeout:65000});
   await expect(actor.page).toHaveURL(/menu=inbound&view=suppliers/);
   await expect(actor.page.getByRole('button',{name:/월별 대시보드로 돌아가기/})).toBeVisible();
-  await suppliers.getByRole('button',{name:'지급 등록',exact:true}).click({timeout:65000});
+  await suppliers.getByRole('button',{name:'1,500원',exact:true}).click({timeout:65000});
   await suppliers.getByRole('button',{name:'잔액 전액 입력'}).click();
   await suppliers.getByRole('button',{name:'지급 확인',exact:true}).click();
   await suppliers.getByRole('button',{name:'지급 확정',exact:true}).click();
   await expect(suppliers.getByText('남은 미지급금이 없습니다.')).toBeVisible({timeout:65000});
+  await suppliers.getByRole('button',{name:'지급내역 조회',exact:true}).click();
   await expect(paidHistory).toContainText('1,500원');
   await suppliers.getByText('정정·취소 및 전체 처리 이력',{exact:true}).click();
   await suppliers.getByLabel('정정 거래처·통화').selectOption(JSON.stringify([paidSupplier.partnerId,'KRW']));

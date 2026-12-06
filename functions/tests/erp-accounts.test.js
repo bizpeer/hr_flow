@@ -106,6 +106,27 @@ test('receivables, bundles and customer custody remain atomic and tenant-scoped'
     assert.deepEqual([(await stock('part')).quantity,(await stock('part2')).quantity],[10,10]);
     assert.equal((await settlements()).documents[0].billed,0);
   });
+  await t.test('latest three follow posting order and paid sale edits release only the actual excess',async()=>{
+    await reset();
+    const ids=[];
+    for(let i=0;i<4;i++)ids.push((await post('출고',[line('PART','1','100')]))[0]);
+    const query={action:'shipmentList',from:'2000-01-01',to:'2026-11-12',search:'uye',item:'반품'};
+    const latest=await finance(req({...query,recent:true}));
+    assert.deepEqual(latest.rows.map(d=>d.documentNo),ids.slice(1).reverse().map(r=>r.documentNo));
+    assert.equal((await finance(req(query))).total,4);
+    const doc=latest.rows[0];
+    for(const [index,row] of (await finance(req(query))).rows.entries())
+      await paidCommit(await paidPreview(row.id,{amount:'110',reference:'paid-'+index}));
+    const input={type:'SALES_RETURN',sourceId:ids[3].id,target:{expected:'1',quantity:'1',price:'80'},date:'2026-11-12',reason:'단가 정정'};
+    const {correction}=await corrections(req({action:'preview',id:'edit-paid',input}));
+    await commit(corrections,correction);
+    const detail=()=>finance(req({action:'shipmentDetail',documentId:doc.id}));
+    const d=await detail();
+    assert.deepEqual([d.document.billed,d.document.balance,d.recovery.returnedGross,d.recovery.refundable],[88,0,22,22]);
+    await recoveryCommit(await recoveryPreview(doc.id,'REFUND','22'));
+    assert.equal((await detail()).recovery.refundable,0);
+    assert.equal((await stock('part')).quantity,6);
+  });
   await t.test('shipment filters track quantities, free lines, linked refunds and reversals independently',async()=>{
     await reset();await post('입고',[line('PART2','5','40')]);
     const rows=await post('출고',[line('PART','2','100'),line('PART2','1','0',{notes:'무상 증정'})]);
