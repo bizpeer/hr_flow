@@ -36,6 +36,26 @@
 .landing-page .landing-workflow { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:22px; padding:12px; border:1px solid var(--wf-border); border-radius:8px; background:var(--wf-subtle); }
 .landing-page .landing-workflow span { flex:1; text-align:center; font-size:12px; color:var(--wf-primary-800); font-weight:500; }
 .landing-page .landing-workflow svg { flex-shrink:0; width:14px; height:14px; color:var(--text-tertiary); }
+.landing-page .landing-export { padding-block:8px 52px; }
+.landing-page .landing-export-grid { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:20px; align-items:stretch; }
+.landing-page .landing-export-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; min-width:0; }
+.landing-page .landing-export-item { display:flex; align-items:flex-start; gap:14px; padding:20px; min-width:0; }
+.landing-page .landing-export-item .landing-feature-icon { margin-bottom:0; flex-shrink:0; }
+.landing-page .landing-export-item h3 { margin:0 0 6px; color:var(--wf-strong); font-size:15px; font-weight:600; letter-spacing:-.3px; word-break:keep-all; }
+.landing-page .landing-export-item p { margin:0; color:var(--wf-muted); font-size:13px; line-height:1.75; word-break:keep-all; overflow-wrap:anywhere; }
+.landing-page .landing-export-preview { display:flex; flex-direction:column; padding:24px; border-top:3px solid var(--wf-primary-800); background:var(--wf-panel); min-width:0; }
+.landing-page .landing-export-preview-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:16px; }
+.landing-page .landing-export-preview-chip { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border:1px solid var(--wf-border); border-radius:999px; background:var(--wf-subtle); color:var(--wf-strong); font-size:12px; font-weight:500; }
+.landing-page .landing-export-preview-chip svg { width:14px; height:14px; color:var(--wf-primary-800); }
+.landing-page .landing-export-preview h3 { margin:0; color:var(--wf-strong); font-size:19px; font-weight:600; line-height:1.45; letter-spacing:-.4px; word-break:keep-all; }
+.landing-page .landing-export-preview > p { margin:8px 0 0; color:var(--wf-muted); font-size:13.5px; line-height:1.75; word-break:keep-all; }
+.landing-page .landing-export-specs { display:grid; gap:10px; margin:18px 0 0; padding:16px 0; border-block:1px solid var(--wf-border); }
+.landing-page .landing-export-specs > div { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:6px 12px; font-size:12.5px; }
+.landing-page .landing-export-specs dt { color:var(--wf-muted); font-weight:500; }
+.landing-page .landing-export-specs dd { margin:0; color:var(--wf-strong); font-weight:600; text-align:end; font-variant-numeric:tabular-nums; }
+.landing-page .landing-export-docs-tags { display:flex; flex-wrap:wrap; gap:8px; margin-top:auto; padding-top:16px; }
+.landing-page .landing-export-docs-tags span { display:inline-flex; align-items:center; gap:5px; padding:5px 10px; border:1px solid var(--wf-border); border-radius:7px; background:var(--wf-subtle); color:var(--wf-strong); font-size:12px; font-weight:500; }
+.landing-page .landing-export-docs-tags svg { width:14px; height:14px; color:var(--wf-primary-800); }
 .landing-page .landing-manuals { padding-block:8px 52px; scroll-margin-top:88px; }
 .landing-page .landing-manual-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
 .landing-page .landing-manual-card { display:flex; flex-direction:column; padding:26px; border-top:3px solid var(--wf-primary-800); min-width:0; }
@@ -120,6 +140,7 @@
 @media (max-width:1100px) {
   .landing-page .landing-hero { gap:32px; }
   .landing-page .landing-hero h1 { font-size:36px; }
+  .landing-page .landing-export-grid { grid-template-columns:minmax(0,1fr); }
   .landing-page .landing-benefits-grid { gap:36px; }
   .landing-page .landing-feature-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
@@ -139,6 +160,10 @@
   .landing-page .landing-trial-note { width:100%; justify-content:center; }
   .landing-page .landing-workspace { padding:20px; }
   .landing-page .landing-workspace-head h2 { font-size:16px; }
+  .landing-page .landing-export { padding-block:8px 34px; }
+  .landing-page .landing-export-list { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .landing-page .landing-export-item { padding:16px; }
+  .landing-page .landing-export-preview { padding:20px 16px; }
   .landing-page .landing-manuals { padding-block:8px 34px; scroll-margin-top:76px; }
   .landing-page .landing-manual-grid { grid-template-columns:minmax(0,1fr); gap:14px; }
   .landing-page .landing-manual-card { padding:20px 16px; }

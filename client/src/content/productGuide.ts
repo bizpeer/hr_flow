@@ -9,7 +9,7 @@ export interface GuideSection {
   notes?: string[];
 }
 
-export const guideUpdatedAt = '2026-12-03';
+export const guideUpdatedAt = '2026-12-13';
 
 export interface ManualDownloadItem {
   id: string;
@@ -66,6 +66,7 @@ export const featureSummaries = [
   { id: 'erp-stock', title: '재고관리 ERP · 품목·재고', summary: '일반상품과 합성세트의 창고별 실시간 재고와 매입가 기준 재고자산을 통합 조회합니다.', highlights: ['종합 재고 그리드·품목별 창고/원가 상세', '합성상품(세트) 2~20종 구성·원가 산정', '창고 이동·고객 보관분 및 차용 재고 관리'] },
   { id: 'erp-movement', title: 'ERP 입고·출고·Excel 이관', summary: '부분 검색 기반 입고·출고 등록과 기존 수불부 Excel의 검증·안전 재이관을 지원합니다.', highlights: ['품번·품명 부분 검색 및 신규 품목 즉시 등록', '단가/총액 전환 출고·기초재고 원가 확정', '표준·간편·기초 통합 이관 및 자동 백업 재이관'] },
   { id: 'erp-finance', title: 'ERP 거래서류·미수금·월마감', summary: '거래명세표 PDF 발행부터 거래처 미수금 수금·배분, 월마감 잠금과 감사 이력까지 연결합니다.', highlights: ['출고 연계 거래명세표 PDF 초안·발행·정정', '거래처별 미수잔액·신규/기존 수금 자동/부분배분', '입출고 총괄·원장, 월마감 잠금·수정 이력'] },
+  { id: 'export-docs', title: '미확정 수출서류 (Offer·PI·CI·PL)', summary: '서류 발급 메뉴 안에서 ERP 재고·거래처를 연동해 HS Code AI 추천과 A4 미리보기·PDF를 즉시 생성합니다.', highlights: ['공문 채번·ERP 실물 재고 비차감 미확정 보관함', '3단계 HSK 10단위 검색·AI 추천·품목별 매핑 저장', '인장/서명 mm 설정·A4 미리보기·4종 PDF/7시트 Excel'] },
 ];
 
 export const guideQuickStart = [
@@ -104,6 +105,7 @@ export const guidePermissions: { menu: string; access: Record<GuideRole, string>
   { menu: '서류 작성·조회·PDF', access: { platform: '회사 서류 대상 아님', owner: '회사 전체', admin: '회사 전체', subadmin: '본인·지정 결재·위임 범위', member: '본인·지정 결재 범위' } },
   { menu: '기안(업무보고)', access: { platform: '회사 업무 대상 아님', owner: '회사 조회·지정 순서 결재/확인', admin: '회사 조회·지정 순서 결재/확인', subadmin: '본인·지정 결재/확인 범위', member: '본인·지정 결재/확인 범위' } },
   { menu: '서류 템플릿·발행본 삭제', access: { platform: '회사 업무 대상 아님', owner: '회사 관리 권한', admin: '회사 관리 권한', subadmin: '접근 없음', member: '접근 없음' } },
+  { menu: '미확정 수출서류 (CI·PL)', access: { platform: '회사 업무 대상 아님', owner: '회사 전체 초안·ERP 연동·PDF 출력', admin: '회사 전체 초안·ERP 연동·PDF 출력', subadmin: '소속 회사 초안 작성·미리보기·PDF 출력', member: '소속 회사 초안 작성·미리보기·PDF 출력' } },
   { menu: '재고관리 ERP', access: { platform: '회사 업무 대상 아님', owner: 'ERP 전체 관리 (ADMIN)', admin: 'ERP 전체 관리 (ADMIN)', subadmin: 'ERP관리자·입출고·조회 지정 권한', member: '입출고·조회 지정 권한' } },
   { menu: '시스템 설정·도메인', access: { platform: '플랫폼 전용 화면에서 회사·계정 관리', owner: '회사 설정', admin: '회사 설정', subadmin: '접근 없음', member: '접근 없음' } },
 ];
@@ -323,6 +325,22 @@ export const guideSections: GuideSection[] = [
       '합성상품(세트) 출고 시 구성품 재고가 동일 창고에서 차감되며, 출고 당시의 세트 구성과 원가가 문서에 영구 보존됩니다.',
     ],
     notes: ['재고관리 ERP의 상세 화면 절차와 점검 체크리스트는 랜딩페이지 상단의 [재고관리 ERP 사용자 매뉴얼 PDF]에서 내려받아 확인할 수 있습니다.'],
+  },
+  {
+    id: 'export-docs', title: '13. 미확정 수출서류: HS Code AI 추천·ERP 연동·A4 출력', audience: '모든 회사 구성원 · 수출 담당자',
+    summary: '서류 발급 메뉴의 [미확정 수출서류 (CI·PL)] 탭에서 회사 ERP 재고·거래처를 연동해 Offer Sheet · Proforma Invoice · Commercial Invoice · Packing List를 작성하고 A4 미리보기 및 PDF/Excel로 출력합니다.',
+    steps: [
+      '서류 발급 → [미확정 수출서류 작성] 또는 [미확정 수출서류 (CI·PL)] 탭으로 이동합니다.',
+      '[ERP 회사 재고 연동]에서 회사 재고 품목과 해외 거래처를 불러와 수출 품목 행에 추가하고, 품목별 확정 HS Code를 저장해 재사용합니다.',
+      'HS Code 검색창에 상품명·재질·용도를 입력해 내장 HSK 10단위 사전, 관세청 OpenAPI, 실시간 AI 보조추천 후보를 비교하고 관세청 CLIP 링크로 최종 세번을 확인합니다.',
+      '[인장·서명 설정]에서 회사 직인을 자동 승계하거나 영문 스탬프·서명 이미지(PNG/JPEG)와 실제 인쇄 치수(mm)를 저장합니다.',
+      '[A4 서류 미리보기]에서 Commercial Invoice · Packing List · Proforma Invoice · Offer Sheet 4종 배치와 금액·중량·CBM·HS 검증 결과를 확인한 뒤 개별/4종 통합 A4 PDF 또는 7시트 Excel(.xlsx)로 다운로드합니다.',
+    ],
+    details: [
+      '미확정 수출서류는 별도의 독립 Cloud Run 서비스와 회사별 초안 보관함으로 운영되며, 정식 공문 발행번호를 소모하거나 ERP 실물 재고 수량을 차감하지 않습니다.',
+      '모든 요청은 Firebase 인증 토큰과 소속 회사(companyId) 권한을 서버에서 검증하며 타사 데이터 접근이 원천 차단됩니다.',
+      'A4 PDF는 실제 인장·서명 치수를 유지하기 위해 PrintScaling: None 규격으로 생성됩니다. 인쇄 시 100% 실제 크기로 출력하세요.',
+    ],
   },
 ];
 
