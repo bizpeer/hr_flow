@@ -294,7 +294,7 @@ function renderSingleDocument(
       .heightOfString(txt, { width: w, lineGap: 1.5 });
 
   const leftStackText = `1. SHIPPER / EXPORTER\n${shipperText}\n\n2. CONSIGNEE / BUYER\n${consigneeText}`;
-  const rightStackText = `3. ${rightTopHeading}\n${rightTopBody}\n\n4. ROUTING & CARRIER\nLoading: ${bundle.terms.portOfLoading}  ->  Dest: ${bundle.terms.finalDestination}\nDeparture: ${bundle.terms.departureDate}  |  Carrier: ${bundle.terms.carrier}\nCurrency: ${bundle.terms.currency}`;
+  const rightStackText = `3. ${rightTopHeading}\n${rightTopBody}\n\n4. ROUTING & TERMS\nPort of Loading: ${bundle.terms.portOfLoading}\nFinal Destination: ${bundle.terms.finalDestination}\nCarrier: ${bundle.terms.carrier || '-'}\nDeparture: ${bundle.terms.departureDate || 'TBD'}\nTerms: ${bundle.terms.deliveryTerm} · ${bundle.terms.paymentTerm} (${bundle.terms.currency})`;
 
   const boxH =
     Math.max(
@@ -328,7 +328,7 @@ function renderSingleDocument(
   ry = pdf.y + 7;
   pdf.font(fontBold).fontSize(7.8).fillColor('#8F357C').text('4. ROUTING & TERMS', rx + 8, ry, { width: halfW - 16 });
   ry += 11;
-  const routingBody = `Port of Loading: ${bundle.terms.portOfLoading}\nFinal Destination: ${bundle.terms.finalDestination}\nDeparture: ${bundle.terms.departureDate}   |   Carrier: ${bundle.terms.carrier}\nTerms: ${bundle.terms.deliveryTerm} · ${bundle.terms.paymentTerm} (${bundle.terms.currency})`;
+  const routingBody = `Port of Loading: ${bundle.terms.portOfLoading}\nFinal Destination: ${bundle.terms.finalDestination}\nCarrier: ${bundle.terms.carrier || '-'}\nDeparture: ${bundle.terms.departureDate || 'TBD'}\nTerms: ${bundle.terms.deliveryTerm} · ${bundle.terms.paymentTerm} (${bundle.terms.currency})`;
   pdf.font(fontReg).fontSize(8).fillColor('#1F2937').text(routingBody, rx + 8, ry, { width: halfW - 16, lineGap: 1.4 });
 
   y += Math.max(boxH, pdf.y - y + 8) + 12;

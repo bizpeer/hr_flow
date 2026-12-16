@@ -103,6 +103,7 @@ export function sanitizeSavedDefaults(raw: unknown): ExportSavedDefaults | undef
       deliveryTerm: sanitizeSpreadsheetText(termsRaw.deliveryTerm, 120),
       paymentTerm: sanitizeSpreadsheetText(termsRaw.paymentTerm, 140),
       portOfLoading: sanitizeSpreadsheetText(termsRaw.portOfLoading, 100),
+      departureDate: sanitizeSpreadsheetText(termsRaw.departureDate, 100),
       carrier: sanitizeSpreadsheetText(termsRaw.carrier, 100),
       currency: sanitizeSpreadsheetText(termsRaw.currency || 'USD', 10).toUpperCase(),
       remarks: sanitizeSpreadsheetText(termsRaw.remarks, 300),
@@ -227,7 +228,10 @@ export function normalizeExportBundle(raw: Partial<ExportBundle>): ExportBundle 
       paymentTerm: sanitizeSpreadsheetText(raw.terms?.paymentTerm || 'T/T in Advance', 120),
       portOfLoading: sanitizeSpreadsheetText(raw.terms?.portOfLoading || 'Incheon, Korea', 100),
       finalDestination: sanitizeSpreadsheetText(raw.terms?.finalDestination || raw.consignee?.destination || '', 100),
-      departureDate: sanitizeSpreadsheetText(raw.terms?.departureDate || today, 30),
+      departureDate:
+        raw.terms?.departureDate !== undefined
+          ? sanitizeSpreadsheetText(raw.terms.departureDate, 100)
+          : today,
       carrier: sanitizeSpreadsheetText(raw.terms?.carrier || 'DHL / Air Cargo', 100),
       countryOfOrigin: sanitizeSpreadsheetText(raw.terms?.countryOfOrigin || 'Republic of Korea', 100),
       shipmentLeadTime: sanitizeSpreadsheetText(raw.terms?.shipmentLeadTime || 'Within 15 days after receipt of payment', 140),

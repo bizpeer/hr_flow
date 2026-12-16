@@ -289,6 +289,7 @@ export function ExportDocsPanel({
             deliveryTerm: saved?.terms?.deliveryTerm || prev.terms.deliveryTerm,
             paymentTerm: saved?.terms?.paymentTerm || prev.terms.paymentTerm,
             portOfLoading: saved?.terms?.portOfLoading || prev.terms.portOfLoading,
+            departureDate: saved?.terms?.departureDate || prev.terms.departureDate,
             carrier: saved?.terms?.carrier || prev.terms.carrier,
             currency: saved?.terms?.currency || prev.terms.currency,
             remarks: saved?.terms?.remarks || prev.terms.remarks,
@@ -553,6 +554,7 @@ export function ExportDocsPanel({
           deliveryTerm: bundle.terms.deliveryTerm,
           paymentTerm: bundle.terms.paymentTerm,
           portOfLoading: bundle.terms.portOfLoading,
+          departureDate: bundle.terms.departureDate,
           carrier: bundle.terms.carrier,
           currency: bundle.terms.currency,
           remarks: bundle.terms.remarks,
@@ -1415,6 +1417,147 @@ export function ExportDocsPanel({
             </div>
             <div className="grid grid-cols-2 gap-2">
               <label className="ol-label">
+                운송수단 (해상물류 / Air Cargo)
+                <input
+                  className="ol-input"
+                  list="export-carrier-presets"
+                  placeholder="예: Sea Freight / Air Cargo"
+                  value={bundle.terms.carrier}
+                  onChange={e =>
+                    setBundle(p => ({
+                      ...p,
+                      terms: { ...p.terms, carrier: e.target.value },
+                    }))
+                  }
+                />
+                <datalist id="export-carrier-presets">
+                  <option value="Sea Freight (Ocean Vessel)" />
+                  <option value="Sea Freight (FCL)" />
+                  <option value="Sea Freight (LCL)" />
+                  <option value="Air Cargo" />
+                  <option value="DHL / Air Cargo" />
+                  <option value="FedEx / Air Cargo" />
+                  <option value="UPS / Air Cargo" />
+                  <option value="Sea & Air Combined" />
+                </datalist>
+              </label>
+              <label className="ol-label">
+                선적항 (Port of Loading)
+                <input
+                  className="ol-input"
+                  list="export-pol-presets"
+                  placeholder="예: Busan, Korea / Incheon, Korea"
+                  value={bundle.terms.portOfLoading}
+                  onChange={e =>
+                    setBundle(p => ({
+                      ...p,
+                      terms: { ...p.terms, portOfLoading: e.target.value },
+                    }))
+                  }
+                />
+                <datalist id="export-pol-presets">
+                  <option value="Busan, Korea" />
+                  <option value="Incheon, Korea" />
+                  <option value="Incheon Airport, Korea" />
+                  <option value="Shanghai, China" />
+                  <option value="Shenzhen, China" />
+                </datalist>
+              </label>
+            </div>
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+                <label className="ol-label">
+                  출발일 / 선적조건 (Departure · 날짜 또는 조건문)
+                  <input
+                    type="text"
+                    className="ol-input"
+                    list="export-departure-presets"
+                    placeholder="예: Within 3 business days after L/C issuance"
+                    value={bundle.terms.departureDate}
+                    onChange={e =>
+                      setBundle(p => ({
+                        ...p,
+                        terms: { ...p.terms, departureDate: e.target.value },
+                      }))
+                    }
+                  />
+                  <datalist id="export-departure-presets">
+                    <option value="Within 3 business days after L/C issuance" />
+                    <option value="Within 2 business days after payment receipt" />
+                    <option value="Within 5 business days after payment receipt" />
+                    <option value="Within 7 business days after L/C issuance" />
+                    <option value="Within 15 days after receipt of payment" />
+                    <option value="TBD" />
+                  </datalist>
+                </label>
+                <label className="ol-label">
+                  확정 날짜 선택 (달력)
+                  <input
+                    type="date"
+                    className="ol-input"
+                    value={
+                      /^\d{4}-\d{2}-\d{2}$/.test(bundle.terms.departureDate)
+                        ? bundle.terms.departureDate
+                        : ''
+                    }
+                    onChange={e => {
+                      if (e.target.value) {
+                        setBundle(p => ({
+                          ...p,
+                          terms: { ...p.terms, departureDate: e.target.value },
+                        }));
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  className="ol-button min-h-[34px] text-xs"
+                  onClick={() =>
+                    setBundle(p => ({
+                      ...p,
+                      terms: {
+                        ...p.terms,
+                        departureDate: 'Within 3 business days after L/C issuance',
+                      },
+                    }))
+                  }
+                >
+                  L/C 후 3영업일
+                </button>
+                <button
+                  type="button"
+                  className="ol-button min-h-[34px] text-xs"
+                  onClick={() =>
+                    setBundle(p => ({
+                      ...p,
+                      terms: {
+                        ...p.terms,
+                        departureDate: 'Within 2 business days after payment receipt',
+                      },
+                    }))
+                  }
+                >
+                  송금확인 후 2영업일
+                </button>
+                <button
+                  type="button"
+                  className="ol-button min-h-[34px] text-xs"
+                  onClick={() =>
+                    setBundle(p => ({
+                      ...p,
+                      terms: { ...p.terms, departureDate: 'TBD' },
+                    }))
+                  }
+                >
+                  미정(TBD)
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="ol-label">
                 원산지 (Country of Origin)
                 <input
                   className="ol-input"
@@ -2099,7 +2242,7 @@ export function ExportDocsPanel({
                 </div>
               </div>
 
-              <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-4 text-xs sm:grid-cols-4">
+              <dl className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 p-4 text-xs sm:grid-cols-3">
                 <div className="min-w-0">
                   <dt className="text-slate-500">Incoterms</dt>
                   <dd className="mt-0.5 font-semibold text-slate-900">{bundle.terms.deliveryTerm || '-'}</dd>
@@ -2109,12 +2252,20 @@ export function ExportDocsPanel({
                   <dd className="mt-0.5 font-semibold text-slate-900">{bundle.terms.paymentTerm || '-'}</dd>
                 </div>
                 <div className="min-w-0">
+                  <dt className="text-slate-500">Carrier / Transport</dt>
+                  <dd className="mt-0.5 font-semibold text-slate-900">{bundle.terms.carrier || '-'}</dd>
+                </div>
+                <div className="min-w-0">
                   <dt className="text-slate-500">Port of Loading</dt>
                   <dd className="mt-0.5 font-semibold text-slate-900">{bundle.terms.portOfLoading || '-'}</dd>
                 </div>
                 <div className="min-w-0">
                   <dt className="text-slate-500">Final Destination</dt>
                   <dd className="mt-0.5 font-semibold text-slate-900">{bundle.terms.finalDestination || '-'}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-slate-500">Departure Date</dt>
+                  <dd className="mt-0.5 font-semibold tabular-nums text-slate-900">{bundle.terms.departureDate || 'TBD'}</dd>
                 </div>
               </dl>
 

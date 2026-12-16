@@ -162,6 +162,7 @@ export interface ExportSavedDefaults {
       | 'deliveryTerm'
       | 'paymentTerm'
       | 'portOfLoading'
+      | 'departureDate'
       | 'carrier'
       | 'currency'
       | 'remarks'
