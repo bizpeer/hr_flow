@@ -528,23 +528,40 @@ export function createExportDocsService(options: ExportServiceOptions = {}) {
         }
       }
 
-      // 6. Company Stamp & Signature Registration
+      // 6. Company Unified Stamp & Signature + Saved Export Defaults Registration
       if (pathname.startsWith('/api/companies/') && pathname.endsWith('/branding')) {
         const rawCompanyId = decodeURIComponent(
           pathname.slice('/api/companies/'.length, -'/branding'.length),
         );
         const actor = await authorizeCompanyAccess(req, rawCompanyId);
+        const toSignatureDataUrl = (
+          b: {
+            signatureImageBase64?: string;
+            signatureMimeType?: string;
+            sealImageBase64?: string;
+            sealMimeType?: string;
+          } | null,
+        ) => {
+          const b64 = b?.signatureImageBase64 || b?.sealImageBase64;
+          if (!b64) return undefined;
+          const mime = b?.signatureImageBase64
+            ? (b?.signatureMimeType || 'image/png')
+            : (b?.sealMimeType || 'image/png');
+          return `data:${mime};base64,${b64}`;
+        };
         if (req.method === 'GET') {
           const b = await backend.getBranding(actor.companyId);
           sendJson(res, 200, {
             companyId: actor.companyId,
             hasSeal: Boolean(b?.sealImageBase64),
-            hasSignature: Boolean(b?.signatureImageBase64),
-            inheritedOfficialSeal: Boolean(b?.inheritedOfficialSeal),
-            sealWidthMm: b?.sealWidthMm ?? 24,
-            sealHeightMm: b?.sealHeightMm ?? 24,
-            signatureWidthMm: b?.signatureWidthMm ?? 42,
-            signatureHeightMm: b?.signatureHeightMm ?? 16,
+            hasSignature: Boolean(b?.signatureImageBase64 || b?.sealImageBase64),
+            inheritedOfficialSeal: false,
+            sealWidthMm: b?.sealWidthMm ?? 45,
+            sealHeightMm: b?.sealHeightMm ?? 25,
+            signatureWidthMm: b?.signatureWidthMm ?? 45,
+            signatureHeightMm: b?.signatureHeightMm ?? 25,
+            signatureDataUrl: toSignatureDataUrl(b),
+            savedDefaults: b?.savedDefaults ?? null,
           });
           return;
         }
@@ -563,16 +580,22 @@ export function createExportDocsService(options: ExportServiceOptions = {}) {
               body.signatureWidthMm !== undefined ? Number(body.signatureWidthMm) : undefined,
             signatureHeightMm:
               body.signatureHeightMm !== undefined ? Number(body.signatureHeightMm) : undefined,
+            savedDefaults:
+              body.savedDefaults && typeof body.savedDefaults === 'object'
+                ? (body.savedDefaults as Record<string, unknown>)
+                : undefined,
           });
           sendJson(res, 200, {
             ok: true,
             hasSeal: Boolean(saved.sealImageBase64),
-            hasSignature: Boolean(saved.signatureImageBase64),
-            inheritedOfficialSeal: Boolean(saved.inheritedOfficialSeal),
+            hasSignature: Boolean(saved.signatureImageBase64 || saved.sealImageBase64),
+            inheritedOfficialSeal: false,
             sealWidthMm: saved.sealWidthMm,
             sealHeightMm: saved.sealHeightMm,
             signatureWidthMm: saved.signatureWidthMm,
             signatureHeightMm: saved.signatureHeightMm,
+            signatureDataUrl: toSignatureDataUrl(saved),
+            savedDefaults: saved.savedDefaults ?? null,
             updatedAt: saved.updatedAt,
           });
           return;

@@ -4,6 +4,7 @@ import type {
   CompanyBranding,
   ExportBundle,
   ExportLineItem,
+  ExportSavedDefaults,
   ExportTotalsAndChecks,
   PackingLine,
 } from './types.js';
@@ -59,7 +60,55 @@ export function validateImageBuffer(base64Input: string): {
 export function clampDimensionMm(value: unknown, fallback: number): number {
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
-  return Math.min(60, Math.max(5, roundTo(num, 1)));
+  return Math.min(100, Math.max(5, roundTo(num, 1)));
+}
+
+export function sanitizeSavedDefaults(raw: unknown): ExportSavedDefaults | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const shipperRaw = (obj.shipper && typeof obj.shipper === 'object' ? obj.shipper : null) as
+    | Record<string, unknown>
+    | null;
+  const bankRaw = (obj.bank && typeof obj.bank === 'object' ? obj.bank : null) as
+    | Record<string, unknown>
+    | null;
+  const termsRaw = (obj.terms && typeof obj.terms === 'object' ? obj.terms : null) as
+    | Record<string, unknown>
+    | null;
+
+  const result: ExportSavedDefaults = {};
+  if (shipperRaw) {
+    result.shipper = {
+      companyName: sanitizeSpreadsheetText(shipperRaw.companyName, 160),
+      addressLine1: sanitizeSpreadsheetText(shipperRaw.addressLine1, 200),
+      addressLine2: sanitizeSpreadsheetText(shipperRaw.addressLine2, 200),
+      telFax: sanitizeSpreadsheetText(shipperRaw.telFax, 120),
+      signerName: sanitizeSpreadsheetText(shipperRaw.signerName, 100),
+      signerTitle: sanitizeSpreadsheetText(shipperRaw.signerTitle, 100),
+      taxId: sanitizeSpreadsheetText(shipperRaw.taxId, 60),
+    };
+  }
+  if (bankRaw) {
+    result.bank = {
+      bankName: sanitizeSpreadsheetText(bankRaw.bankName, 140),
+      bankAddress: sanitizeSpreadsheetText(bankRaw.bankAddress, 220),
+      swiftCode: sanitizeSpreadsheetText(bankRaw.swiftCode, 40),
+      accountNo: sanitizeSpreadsheetText(bankRaw.accountNo, 80),
+      beneficiary: sanitizeSpreadsheetText(bankRaw.beneficiary, 160),
+    };
+  }
+  if (termsRaw) {
+    result.terms = {
+      countryOfOrigin: sanitizeSpreadsheetText(termsRaw.countryOfOrigin, 100),
+      deliveryTerm: sanitizeSpreadsheetText(termsRaw.deliveryTerm, 120),
+      paymentTerm: sanitizeSpreadsheetText(termsRaw.paymentTerm, 140),
+      portOfLoading: sanitizeSpreadsheetText(termsRaw.portOfLoading, 100),
+      carrier: sanitizeSpreadsheetText(termsRaw.carrier, 100),
+      currency: sanitizeSpreadsheetText(termsRaw.currency || 'USD', 10).toUpperCase(),
+      remarks: sanitizeSpreadsheetText(termsRaw.remarks, 300),
+    };
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 export function normalizeLineItem(raw: Partial<ExportLineItem>, index: number): ExportLineItem {
@@ -275,6 +324,7 @@ export class CompanyBrandingStore {
     signatureImageBase64?: string;
     signatureWidthMm?: number;
     signatureHeightMm?: number;
+    savedDefaults?: ExportSavedDefaults;
   }): CompanyBranding {
     const companyId = assertValidCompanyId(input.companyId);
     const prev = this.store.get(companyId);
@@ -305,16 +355,22 @@ export class CompanyBrandingStore {
       }
     }
 
+    const sanitizedDefaults =
+      input.savedDefaults !== undefined
+        ? sanitizeSavedDefaults(input.savedDefaults)
+        : prev?.savedDefaults;
+
     const updated: CompanyBranding = {
       companyId,
       sealImageBase64,
       sealMimeType,
-      sealWidthMm: clampDimensionMm(input.sealWidthMm ?? prev?.sealWidthMm, 24),
-      sealHeightMm: clampDimensionMm(input.sealHeightMm ?? prev?.sealHeightMm, 24),
+      sealWidthMm: clampDimensionMm(input.sealWidthMm ?? prev?.sealWidthMm, 45),
+      sealHeightMm: clampDimensionMm(input.sealHeightMm ?? prev?.sealHeightMm, 25),
       signatureImageBase64,
       signatureMimeType,
-      signatureWidthMm: clampDimensionMm(input.signatureWidthMm ?? prev?.signatureWidthMm, 42),
-      signatureHeightMm: clampDimensionMm(input.signatureHeightMm ?? prev?.signatureHeightMm, 16),
+      signatureWidthMm: clampDimensionMm(input.signatureWidthMm ?? prev?.signatureWidthMm, 45),
+      signatureHeightMm: clampDimensionMm(input.signatureHeightMm ?? prev?.signatureHeightMm, 25),
+      savedDefaults: sanitizedDefaults,
       updatedAt: new Date().toISOString(),
     };
     this.store.set(companyId, updated);

@@ -7,6 +7,7 @@ import {
   calculateTotalsAndChecks,
   clampDimensionMm,
   normalizeExportBundle,
+  sanitizeSavedDefaults,
   validateImageBuffer,
 } from './document-model.js';
 import { formatHskCode, isValidHsCode, searchHsCatalog } from './hs-catalog.js';
@@ -19,6 +20,7 @@ import type {
   ExportBundle,
   ExportDraftRecord,
   ExportDraftSummary,
+  ExportSavedDefaults,
 } from './types.js';
 
 export interface AuthenticatedTenantUser {
@@ -67,6 +69,7 @@ export interface ExportPersistenceBackend {
       signatureImageBase64?: string;
       signatureWidthMm?: number;
       signatureHeightMm?: number;
+      savedDefaults?: ExportSavedDefaults;
     },
   ) => Promise<CompanyBranding>;
   listMappings: (companyId: string) => Promise<ErpHsMapping[]>;
@@ -250,45 +253,38 @@ export function createFirebaseExportBackend(): ExportPersistenceBackend {
 
   async function getBranding(companyId: string): Promise<CompanyBranding | null> {
     const validId = assertValidCompanyId(companyId);
-    const [exportSnap, officialSnap] = await Promise.all([
-      db.collection('companies').doc(validId).collection('exportBranding').doc('default').get(),
-      db.collection('officialLetterSettings').doc(validId).get(),
-    ]);
+    const exportSnap = await db
+      .collection('companies')
+      .doc(validId)
+      .collection('exportBranding')
+      .doc('default')
+      .get();
 
     const expData = exportSnap.exists ? exportSnap.data() : null;
-    const offData = officialSnap.exists ? officialSnap.data() : null;
+    if (!expData) return null;
 
-    let sealAsset = expData?.sealPath ? await downloadStorageBase64(String(expData.sealPath)) : null;
-    let inheritedOfficialSeal = false;
-    if (!sealAsset && offData?.sealPath) {
-      sealAsset = await downloadStorageBase64(String(offData.sealPath));
-      if (sealAsset) inheritedOfficialSeal = true;
-    }
-
-    const sigAsset = expData?.signaturePath
+    // Unified single signature+stamp image (no automatic Korean official seal inheritance)
+    const sigAsset = expData.signaturePath
       ? await downloadStorageBase64(String(expData.signaturePath))
-      : null;
+      : expData.sealPath
+        ? await downloadStorageBase64(String(expData.sealPath))
+        : null;
 
-    if (!sealAsset && !sigAsset && !expData) return null;
+    const savedDefaults = sanitizeSavedDefaults(expData.savedDefaults);
 
     return {
       companyId: validId,
-      sealImageBase64: sealAsset?.base64,
-      sealMimeType: sealAsset?.mimeType,
-      sealWidthMm: clampDimensionMm(
-        expData?.sealWidthMm ?? offData?.sealWidthMm,
-        24,
-      ),
-      sealHeightMm: clampDimensionMm(
-        expData?.sealHeightMm ?? offData?.sealHeightMm,
-        24,
-      ),
+      sealImageBase64: undefined,
+      sealMimeType: undefined,
+      sealWidthMm: clampDimensionMm(expData.signatureWidthMm ?? expData.sealWidthMm, 45),
+      sealHeightMm: clampDimensionMm(expData.signatureHeightMm ?? expData.sealHeightMm, 25),
       signatureImageBase64: sigAsset?.base64,
       signatureMimeType: sigAsset?.mimeType,
-      signatureWidthMm: clampDimensionMm(expData?.signatureWidthMm, 42),
-      signatureHeightMm: clampDimensionMm(expData?.signatureHeightMm, 16),
-      inheritedOfficialSeal,
-      updatedAt: String(expData?.updatedAt || new Date().toISOString()),
+      signatureWidthMm: clampDimensionMm(expData.signatureWidthMm, 45),
+      signatureHeightMm: clampDimensionMm(expData.signatureHeightMm, 25),
+      inheritedOfficialSeal: false,
+      savedDefaults,
+      updatedAt: String(expData.updatedAt || new Date().toISOString()),
     };
   }
 
@@ -301,6 +297,7 @@ export function createFirebaseExportBackend(): ExportPersistenceBackend {
       signatureImageBase64?: string;
       signatureWidthMm?: number;
       signatureHeightMm?: number;
+      savedDefaults?: ExportSavedDefaults;
     },
   ): Promise<CompanyBranding> {
     const validId = assertValidCompanyId(companyId);
@@ -325,29 +322,41 @@ export function createFirebaseExportBackend(): ExportPersistenceBackend {
       } else {
         const uploaded = await uploadAssetBytes(validId, input.signatureImageBase64, 'signature');
         signaturePath = uploaded.storagePath;
+        // Clear legacy separate seal so only the single unified file renders
+        sealPath = '';
       }
     }
 
+    const nextDefaults =
+      input.savedDefaults !== undefined
+        ? sanitizeSavedDefaults(input.savedDefaults)
+        : sanitizeSavedDefaults(prev?.savedDefaults);
+
     const updatedAt = new Date().toISOString();
-    await docRef.set({
+    const payload: Record<string, unknown> = {
       companyId: validId,
       sealPath,
-      sealWidthMm: clampDimensionMm(input.sealWidthMm ?? prev?.sealWidthMm, 24),
-      sealHeightMm: clampDimensionMm(input.sealHeightMm ?? prev?.sealHeightMm, 24),
+      sealWidthMm: clampDimensionMm(input.sealWidthMm ?? prev?.sealWidthMm, 45),
+      sealHeightMm: clampDimensionMm(input.sealHeightMm ?? prev?.sealHeightMm, 25),
       signaturePath,
-      signatureWidthMm: clampDimensionMm(input.signatureWidthMm ?? prev?.signatureWidthMm, 42),
-      signatureHeightMm: clampDimensionMm(input.signatureHeightMm ?? prev?.signatureHeightMm, 16),
+      signatureWidthMm: clampDimensionMm(input.signatureWidthMm ?? prev?.signatureWidthMm, 45),
+      signatureHeightMm: clampDimensionMm(input.signatureHeightMm ?? prev?.signatureHeightMm, 25),
       updatedAt,
-    });
+    };
+    if (nextDefaults) {
+      payload.savedDefaults = nextDefaults;
+    }
+    await docRef.set(payload);
 
     const loaded = await getBranding(validId);
     return (
       loaded ?? {
         companyId: validId,
-        sealWidthMm: 24,
-        sealHeightMm: 24,
-        signatureWidthMm: 42,
-        signatureHeightMm: 16,
+        sealWidthMm: 45,
+        sealHeightMm: 25,
+        signatureWidthMm: 45,
+        signatureHeightMm: 25,
+        savedDefaults: nextDefaults,
         updatedAt,
       }
     );

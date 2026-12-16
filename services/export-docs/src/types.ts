@@ -152,6 +152,23 @@ export interface PackingLine {
   airVolWeightKg: number;
 }
 
+export interface ExportSavedDefaults {
+  shipper?: Partial<PartyInfo>;
+  bank?: Partial<BankInfo>;
+  terms?: Partial<
+    Pick<
+      TradeTerms,
+      | 'countryOfOrigin'
+      | 'deliveryTerm'
+      | 'paymentTerm'
+      | 'portOfLoading'
+      | 'carrier'
+      | 'currency'
+      | 'remarks'
+    >
+  >;
+}
+
 export interface CompanyBranding {
   companyId: string;
   sealImageBase64?: string;
@@ -163,6 +180,7 @@ export interface CompanyBranding {
   signatureWidthMm: number;
   signatureHeightMm: number;
   inheritedOfficialSeal?: boolean;
+  savedDefaults?: ExportSavedDefaults;
   updatedAt: string;
 }
 

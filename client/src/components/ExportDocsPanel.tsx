@@ -6,12 +6,14 @@ import {
 } from 'lucide-react';
 import {
   exportDocsApi,
+  type ExportBrandingMeta,
   type ExportBundle,
   type ExportDocType,
   type ExportDraftSummary,
   type ExportErpItemEntry,
   type ExportErpPartner,
   type ExportHsSuggestion,
+  type ExportSavedDefaults,
 } from '../services/exportDocsClient';
 
 function todayIso(): string {
@@ -70,7 +72,7 @@ function emptyBundle(companyId: string, companyName = ''): ExportBundle {
       offerValidity: 'Within 15 days from issued date',
       packingSpec: 'Export standard carton packing',
       inspectionTerm: "Manufacturer's inspection to be final",
-      remarks: 'Made in Korea. All goods are brand new.',
+      remarks: 'All goods are brand new.',
     },
     items: [
       {
@@ -149,16 +151,17 @@ export function ExportDocsPanel({
   const [hsBusy, setHsBusy] = useState(false);
 
   const [brandingOpen, setBrandingOpen] = useState(false);
-  const [brandingMeta, setBrandingMeta] = useState({
+  const [brandingMeta, setBrandingMeta] = useState<ExportBrandingMeta>({
     hasSeal: false,
     hasSignature: false,
     inheritedOfficialSeal: false,
-    sealWidthMm: 24,
-    sealHeightMm: 24,
-    signatureWidthMm: 42,
-    signatureHeightMm: 16,
+    sealWidthMm: 45,
+    sealHeightMm: 25,
+    signatureWidthMm: 45,
+    signatureHeightMm: 25,
+    signatureDataUrl: undefined,
+    savedDefaults: null,
   });
-  const [pendingSealData, setPendingSealData] = useState<string | undefined>(undefined);
   const [pendingSigData, setPendingSigData] = useState<string | undefined>(undefined);
 
   const [busy, setBusy] = useState(false);
@@ -235,24 +238,60 @@ export function ExportDocsPanel({
       setErpPartners(erpRes.partners);
       setBrandingMeta(brandRes);
 
-      // Populate default shipper info from company profile if still blank
+      // Populate default shipper, bank, and terms from saved export defaults first, then company profile
       const prof = erpRes.companyProfile;
+      const saved = brandRes.savedDefaults;
       setBundle(prev => {
         if (prev.shipper.addressLine1 || prev.items[0]?.description) return prev;
         return {
           ...prev,
           shipper: {
             ...prev.shipper,
-            companyName: prof.companyNameEn || prof.companyNameKo || prev.shipper.companyName,
-            addressLine1: prof.addressEn || prof.address || prev.shipper.addressLine1,
-            telFax: prof.phone || prev.shipper.telFax,
-            signerName: prof.representativeEn || prof.representative || prev.shipper.signerName,
-            taxId: prof.registrationNumber || prev.shipper.taxId,
+            companyName:
+              saved?.shipper?.companyName ||
+              prof.companyNameEn ||
+              prof.companyNameKo ||
+              prev.shipper.companyName,
+            addressLine1:
+              saved?.shipper?.addressLine1 ||
+              prof.addressEn ||
+              prof.address ||
+              prev.shipper.addressLine1,
+            addressLine2: saved?.shipper?.addressLine2 || prev.shipper.addressLine2,
+            telFax: saved?.shipper?.telFax || prof.phone || prev.shipper.telFax,
+            signerName:
+              saved?.shipper?.signerName ||
+              prof.representativeEn ||
+              prof.representative ||
+              prev.shipper.signerName,
+            signerTitle: saved?.shipper?.signerTitle || prev.shipper.signerTitle,
+            taxId: saved?.shipper?.taxId || prof.registrationNumber || prev.shipper.taxId,
           },
           bank: {
             ...prev.bank,
-            bankName: prof.bankDetails ? prof.bankDetails.split('\n')[0].slice(0, 120) : prev.bank.bankName,
-            beneficiary: prof.companyNameEn || prof.companyNameKo || prev.bank.beneficiary,
+            bankName:
+              saved?.bank?.bankName ||
+              (prof.bankDetails ? prof.bankDetails.split('\n')[0].slice(0, 120) : '') ||
+              prev.bank.bankName,
+            bankAddress: saved?.bank?.bankAddress || prev.bank.bankAddress,
+            swiftCode: saved?.bank?.swiftCode || prev.bank.swiftCode,
+            accountNo: saved?.bank?.accountNo || prev.bank.accountNo,
+            beneficiary:
+              saved?.bank?.beneficiary ||
+              saved?.shipper?.companyName ||
+              prof.companyNameEn ||
+              prof.companyNameKo ||
+              prev.bank.beneficiary,
+          },
+          terms: {
+            ...prev.terms,
+            countryOfOrigin: saved?.terms?.countryOfOrigin || prev.terms.countryOfOrigin,
+            deliveryTerm: saved?.terms?.deliveryTerm || prev.terms.deliveryTerm,
+            paymentTerm: saved?.terms?.paymentTerm || prev.terms.paymentTerm,
+            portOfLoading: saved?.terms?.portOfLoading || prev.terms.portOfLoading,
+            carrier: saved?.terms?.carrier || prev.terms.carrier,
+            currency: saved?.terms?.currency || prev.terms.currency,
+            remarks: saved?.terms?.remarks || prev.terms.remarks,
           },
         };
       });
@@ -458,28 +497,103 @@ export function ExportDocsPanel({
     }
   }
 
+  function createBundleWithSavedDefaults(): ExportBundle {
+    const base = emptyBundle(companyId, companyName);
+    const saved = brandingMeta.savedDefaults;
+    if (!saved) return base;
+    return {
+      ...base,
+      shipper: {
+        ...base.shipper,
+        ...(saved.shipper || {}),
+      },
+      bank: {
+        ...base.bank,
+        ...(saved.bank || {}),
+      },
+      terms: {
+        ...base.terms,
+        ...(saved.terms || {}),
+      },
+    };
+  }
+
   async function handleSaveBranding() {
     setBusy(true);
     setError('');
     try {
       const updated = await exportDocsApi.saveBranding(companyId, {
-        sealImageBase64: pendingSealData,
-        sealWidthMm: brandingMeta.sealWidthMm,
-        sealHeightMm: brandingMeta.sealHeightMm,
+        sealImageBase64: '',
+        sealWidthMm: brandingMeta.signatureWidthMm,
+        sealHeightMm: brandingMeta.signatureHeightMm,
         signatureImageBase64: pendingSigData,
         signatureWidthMm: brandingMeta.signatureWidthMm,
         signatureHeightMm: brandingMeta.signatureHeightMm,
       });
       if (!mountedRef.current) return;
       setBrandingMeta(updated);
-      setPendingSealData(undefined);
       setPendingSigData(undefined);
-      setNotice('수출서류 전용 인장(Stamp)·서명(Signature) 설정을 저장했습니다.');
+      setNotice('수출서류 통합 서명·인장 파일 및 출력 크기 설정을 저장했습니다.');
     } catch (e) {
-      if (mountedRef.current) setError(e instanceof Error ? e.message : '인장·서명 저장 실패');
+      if (mountedRef.current) setError(e instanceof Error ? e.message : '서명·인장 저장 실패');
     } finally {
       if (mountedRef.current) setBusy(false);
     }
+  }
+
+  async function handleSaveDefaults() {
+    setBusy(true);
+    setError('');
+    try {
+      const defaultsPayload: ExportSavedDefaults = {
+        shipper: { ...bundle.shipper },
+        bank: { ...bundle.bank },
+        terms: {
+          countryOfOrigin: bundle.terms.countryOfOrigin,
+          deliveryTerm: bundle.terms.deliveryTerm,
+          paymentTerm: bundle.terms.paymentTerm,
+          portOfLoading: bundle.terms.portOfLoading,
+          carrier: bundle.terms.carrier,
+          currency: bundle.terms.currency,
+          remarks: bundle.terms.remarks,
+        },
+      };
+      const updated = await exportDocsApi.saveBranding(companyId, {
+        savedDefaults: defaultsPayload,
+      });
+      if (!mountedRef.current) return;
+      setBrandingMeta(updated);
+      setNotice('수출자·송금은행·원산지 기본정보를 저장했습니다. 다음 문서 작성·추가 발급 시 자동으로 불러옵니다.');
+    } catch (e) {
+      if (mountedRef.current) setError(e instanceof Error ? e.message : '기본정보 저장 실패');
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  function handleApplySavedDefaults() {
+    const saved = brandingMeta.savedDefaults;
+    if (!saved) {
+      setError('저장된 회사 수출 기본정보가 없습니다. 먼저 아래 정보를 입력하고 [기본정보 저장]을 눌러 주세요.');
+      return;
+    }
+    setError('');
+    setBundle(prev => ({
+      ...prev,
+      shipper: {
+        ...prev.shipper,
+        ...(saved.shipper || {}),
+      },
+      bank: {
+        ...prev.bank,
+        ...(saved.bank || {}),
+      },
+      terms: {
+        ...prev.terms,
+        ...(saved.terms || {}),
+      },
+    }));
+    setNotice('저장된 수출자·송금은행·원산지 기본정보를 현재 문서에 불러왔습니다.');
   }
 
   async function handleDownloadPdf(docType: ExportDocType, targetBundle = bundle) {
@@ -591,7 +705,7 @@ export function ExportDocsPanel({
               onClick={() => {
                 setActiveDraftId('');
                 setDraftTitle('');
-                setBundle(emptyBundle(companyId, companyName));
+                setBundle(createBundleWithSavedDefaults());
               }}
             >
               <Plus size={16} aria-hidden="true" />새 미확정 수출서류
@@ -706,78 +820,25 @@ export function ExportDocsPanel({
         )}
       </section>
 
-      {/* 2. STAMP & SIGNATURE SETTINGS DRAWER */}
+      {/* 2. UNIFIED STAMP & SIGNATURE SETTINGS DRAWER */}
       {brandingOpen && (
         <section className="ol-card space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-slate-900">수출서류 인장(Stamp) · 서명(Signature) 등록</h3>
-              <p className="text-xs text-slate-500">
-                별도 수출 인장을 등록하지 않으면 회사 서류 템플릿에 등록된 대표자 인감을 자동으로 활용합니다(현재 상태:{' '}
-                <strong>
-                  {brandingMeta.hasSeal
-                    ? brandingMeta.inheritedOfficialSeal
-                      ? '회사 기본 인감 자동 연동 중'
-                      : '수출 전용 인장 등록됨'
-                    : '미등록'}
-                </strong>
-                , 서명: <strong>{brandingMeta.hasSignature ? '등록됨' : '미등록'}</strong>).
+              <h3 className="text-base font-bold text-slate-900">
+                수출서류 통합 서명·인장 파일 등록 (단일 이미지)
+              </h3>
+              <p className="text-xs text-slate-600">
+                영문 서명과 인장이 함께 들어 있는 <strong>하나의 이미지 파일</strong>을 등록합니다. 기본 출력 크기는{' '}
+                <strong>45mm × 25mm</strong>이며 가로·세로를 자유롭게 조정할 수 있습니다. (현재 상태:{' '}
+                <strong>{brandingMeta.hasSignature ? '등록됨' : '미등록'}</strong>)
               </p>
             </div>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
             <div className="rounded-xl border border-slate-200 p-4 space-y-3">
               <label className="ol-label">
-                수출 인장/스탬프 이미지 (PNG/JPEG, 3MB 이하)
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg"
-                  className="ol-input"
-                  onChange={e => {
-                    const f = e.target.files?.[0];
-                    if (f) {
-                      void fileToDataUrl(f)
-                        .then(url => setPendingSealData(url))
-                        .catch(err => setError(err instanceof Error ? err.message : '오류'));
-                    }
-                  }}
-                />
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="ol-label">
-                  가로 (mm)
-                  <input
-                    type="number"
-                    min={5}
-                    max={60}
-                    step={0.5}
-                    className="ol-input"
-                    value={brandingMeta.sealWidthMm}
-                    onChange={e =>
-                      setBrandingMeta(p => ({ ...p, sealWidthMm: Number(e.target.value) || 24 }))
-                    }
-                  />
-                </label>
-                <label className="ol-label">
-                  세로 (mm)
-                  <input
-                    type="number"
-                    min={5}
-                    max={60}
-                    step={0.5}
-                    className="ol-input"
-                    value={brandingMeta.sealHeightMm}
-                    onChange={e =>
-                      setBrandingMeta(p => ({ ...p, sealHeightMm: Number(e.target.value) || 24 }))
-                    }
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 p-4 space-y-3">
-              <label className="ol-label">
-                영문 서명권자 사인 이미지 (PNG/JPEG, 3MB 이하)
+                서명·인장 통합 이미지 (PNG/JPEG, 3MB 이하)
                 <input
                   type="file"
                   accept="image/png,image/jpeg"
@@ -794,46 +855,85 @@ export function ExportDocsPanel({
               </label>
               <div className="grid grid-cols-2 gap-2">
                 <label className="ol-label">
-                  가로 (mm)
+                  가로 (mm, 기본 45)
                   <input
                     type="number"
                     min={5}
-                    max={60}
+                    max={100}
                     step={0.5}
                     className="ol-input"
                     value={brandingMeta.signatureWidthMm}
                     onChange={e =>
-                      setBrandingMeta(p => ({ ...p, signatureWidthMm: Number(e.target.value) || 42 }))
+                      setBrandingMeta(p => ({ ...p, signatureWidthMm: Number(e.target.value) || 45 }))
                     }
                   />
                 </label>
                 <label className="ol-label">
-                  세로 (mm)
+                  세로 (mm, 기본 25)
                   <input
                     type="number"
                     min={5}
-                    max={60}
+                    max={100}
                     step={0.5}
                     className="ol-input"
                     value={brandingMeta.signatureHeightMm}
                     onChange={e =>
-                      setBrandingMeta(p => ({ ...p, signatureHeightMm: Number(e.target.value) || 16 }))
+                      setBrandingMeta(p => ({ ...p, signatureHeightMm: Number(e.target.value) || 25 }))
                     }
                   />
                 </label>
               </div>
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  className="ol-button text-xs"
+                  onClick={() =>
+                    setBrandingMeta(p => ({ ...p, signatureWidthMm: 45, signatureHeightMm: 25 }))
+                  }
+                >
+                  기본 크기(45×25mm) 복원
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">
+              <p className="mb-2 text-xs font-semibold text-slate-600">
+                출력 미리보기 ({brandingMeta.signatureWidthMm}mm × {brandingMeta.signatureHeightMm}mm)
+              </p>
+              {pendingSigData || brandingMeta.signatureDataUrl ? (
+                <div className="flex min-h-[96px] items-center justify-center rounded-lg border border-slate-200 bg-white p-3">
+                  <img
+                    src={pendingSigData || brandingMeta.signatureDataUrl}
+                    alt="등록된 수출 서명·인장 미리보기"
+                    style={{
+                      width: `${brandingMeta.signatureWidthMm}mm`,
+                      height: `${brandingMeta.signatureHeightMm}mm`,
+                      objectFit: 'contain',
+                      maxWidth: '100%',
+                    }}
+                  />
+                </div>
+              ) : (
+                <p className="py-6 text-center text-xs text-slate-500">
+                  서명·인장 통합 PNG 또는 JPEG 파일을 선택하면 이곳에 비율 미리보기가 표시됩니다.
+                </p>
+              )}
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="ol-primary"
+              className="ol-primary min-h-[40px]"
               disabled={busy}
               onClick={() => void handleSaveBranding()}
             >
-              <Save size={16} />인장·서명 설정 저장
+              <Save size={16} aria-hidden="true" />통합 서명·인장 설정 저장
             </button>
-            <button type="button" className="ol-button" onClick={() => setBrandingOpen(false)}>
+            <button
+              type="button"
+              className="ol-button min-h-[40px]"
+              onClick={() => setBrandingOpen(false)}
+            >
               닫기
             </button>
           </div>
@@ -1093,6 +1193,34 @@ export function ExportDocsPanel({
           </div>
         </div>
 
+        {/* Saved Company Export Defaults Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="min-w-0 text-xs text-slate-600">
+            <strong className="text-slate-900">수출자 · 송금은행 · 원산지 기본정보 관리</strong>
+            <span className="ms-2">
+              한 번 저장해 두면 새 문서 작성·수정·추가 발급 시 자동으로 불러옵니다.
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="ol-button min-h-[38px] text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+              disabled={busy}
+              onClick={() => void handleSaveDefaults()}
+            >
+              <Save size={15} aria-hidden="true" />기본정보 저장
+            </button>
+            <button
+              type="button"
+              className="ol-button min-h-[38px] text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+              disabled={busy || !brandingMeta.savedDefaults}
+              onClick={handleApplySavedDefaults}
+            >
+              <RefreshCw size={15} aria-hidden="true" />저장된 기본정보 불러오기
+            </button>
+          </div>
+        </div>
+
         {/* Parties & Terms */}
         <div className="grid gap-4 lg:grid-cols-3">
           <fieldset className="rounded-xl border border-slate-200 p-4 space-y-2.5">
@@ -1285,43 +1413,124 @@ export function ExportDocsPanel({
                 />
               </label>
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="ol-label">
+                원산지 (Country of Origin)
+                <input
+                  className="ol-input"
+                  list="export-origin-presets"
+                  placeholder="예: Korea or China"
+                  value={bundle.terms.countryOfOrigin}
+                  onChange={e =>
+                    setBundle(p => ({
+                      ...p,
+                      terms: { ...p.terms, countryOfOrigin: e.target.value },
+                    }))
+                  }
+                />
+                <datalist id="export-origin-presets">
+                  <option value="Republic of Korea" />
+                  <option value="Korea or China" />
+                  <option value="China" />
+                  <option value="Republic of Korea / China" />
+                  <option value="Japan" />
+                  <option value="United States" />
+                  <option value="Vietnam" />
+                </datalist>
+              </label>
+              <label className="ol-label">
+                인도조건 (Incoterms)
+                <input
+                  className="ol-input"
+                  placeholder="예: CIF, Hong Kong / FOB Incheon"
+                  value={bundle.terms.deliveryTerm}
+                  onChange={e =>
+                    setBundle(p => ({ ...p, terms: { ...p.terms, deliveryTerm: e.target.value } }))
+                  }
+                />
+              </label>
+            </div>
             <label className="ol-label">
-              인도조건 · 결제조건
+              결제조건 (Payment Term)
               <input
                 className="ol-input"
-                value={bundle.terms.deliveryTerm}
+                placeholder="예: US Dollar T/T in Advance"
+                value={bundle.terms.paymentTerm}
                 onChange={e =>
-                  setBundle(p => ({ ...p, terms: { ...p.terms, deliveryTerm: e.target.value } }))
+                  setBundle(p => ({ ...p, terms: { ...p.terms, paymentTerm: e.target.value } }))
                 }
               />
             </label>
             <div className="grid grid-cols-2 gap-2">
               <label className="ol-label">
-                은행명 · SWIFT
+                은행명 (Bank Name)
                 <input
                   className="ol-input"
-                  placeholder="예: KEB Hana Bank / KOEXKRSE"
-                  value={`${bundle.bank.bankName}${bundle.bank.swiftCode ? ` / ${bundle.bank.swiftCode}` : ''}`}
-                  onChange={e => {
-                    const [bName = '', swift = ''] = e.target.value.split('/').map(s => s.trim());
-                    setBundle(p => ({
-                      ...p,
-                      bank: { ...p.bank, bankName: bName, swiftCode: swift },
-                    }));
-                  }}
+                  placeholder="예: KEB Hana Bank"
+                  value={bundle.bank.bankName}
+                  onChange={e =>
+                    setBundle(p => ({ ...p, bank: { ...p.bank, bankName: e.target.value } }))
+                  }
                 />
               </label>
               <label className="ol-label">
-                계좌번호
+                SWIFT / BIC 코드
                 <input
                   className="ol-input"
+                  placeholder="예: KOEXKRSE"
+                  value={bundle.bank.swiftCode}
+                  onChange={e =>
+                    setBundle(p => ({ ...p, bank: { ...p.bank, swiftCode: e.target.value } }))
+                  }
+                />
+              </label>
+            </div>
+            <label className="ol-label">
+              은행 주소 (Bank Address)
+              <input
+                className="ol-input"
+                placeholder="예: 35, Eulji-ro, Jung-gu, Seoul, Republic of Korea"
+                value={bundle.bank.bankAddress}
+                onChange={e =>
+                  setBundle(p => ({ ...p, bank: { ...p.bank, bankAddress: e.target.value } }))
+                }
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="ol-label">
+                계좌번호 (Account No.)
+                <input
+                  className="ol-input"
+                  placeholder="예: 289-910010-14338"
                   value={bundle.bank.accountNo}
                   onChange={e =>
                     setBundle(p => ({ ...p, bank: { ...p.bank, accountNo: e.target.value } }))
                   }
                 />
               </label>
+              <label className="ol-label">
+                수취인 (Beneficiary)
+                <input
+                  className="ol-input"
+                  placeholder="미입력 시 수출자 회사명"
+                  value={bundle.bank.beneficiary}
+                  onChange={e =>
+                    setBundle(p => ({ ...p, bank: { ...p.bank, beneficiary: e.target.value } }))
+                  }
+                />
+              </label>
             </div>
+            <label className="ol-label">
+              비고 (Remarks)
+              <input
+                className="ol-input"
+                placeholder="예: All goods are brand new."
+                value={bundle.terms.remarks}
+                onChange={e =>
+                  setBundle(p => ({ ...p, terms: { ...p.terms, remarks: e.target.value } }))
+                }
+              />
+            </label>
           </fieldset>
         </div>
 
@@ -2015,11 +2224,27 @@ export function ExportDocsPanel({
                   <p>
                     <strong className="text-slate-800">Origin:</strong> {bundle.terms.countryOfOrigin || '-'}
                   </p>
-                  {bundle.bank.bankName && (
+                  {bundle.terms.remarks && (
                     <p>
-                      <strong className="text-slate-800">Bank:</strong> {bundle.bank.bankName}
-                      {bundle.bank.swiftCode ? ` (${bundle.bank.swiftCode})` : ''} · {bundle.bank.accountNo}
+                      <strong className="text-slate-800">Remarks:</strong> {bundle.terms.remarks}
                     </p>
+                  )}
+                  {(bundle.bank.bankName || bundle.bank.swiftCode || bundle.bank.accountNo) && (
+                    <div className="space-y-0.5 pt-1">
+                      <p>
+                        <strong className="text-slate-800">Bank:</strong> {bundle.bank.bankName || '-'}
+                        {bundle.bank.swiftCode ? ` · SWIFT: ${bundle.bank.swiftCode}` : ''}
+                      </p>
+                      {bundle.bank.bankAddress && (
+                        <p>
+                          <strong className="text-slate-800">Bank Addr:</strong> {bundle.bank.bankAddress}
+                        </p>
+                      )}
+                      <p>
+                        <strong className="text-slate-800">Account No.:</strong> {bundle.bank.accountNo || '-'}
+                        {bundle.bank.beneficiary ? ` · Beneficiary: ${bundle.bank.beneficiary}` : ''}
+                      </p>
+                    </div>
                   )}
                   <p className={missingHsCount === 0 ? 'font-medium text-emerald-700' : 'font-medium text-amber-700'}>
                     {missingHsCount === 0
@@ -2029,33 +2254,23 @@ export function ExportDocsPanel({
                 </div>
 
                 <div className="flex flex-col items-end gap-2 text-end">
-                  <div className="flex items-center gap-3">
-                    {pendingSealData ? (
+                  <div className="flex items-center justify-end">
+                    {pendingSigData || brandingMeta.signatureDataUrl ? (
                       <img
-                        src={pendingSealData}
-                        alt="등록 예정 인장 이미지"
-                        className="h-14 w-14 object-contain"
+                        src={pendingSigData || brandingMeta.signatureDataUrl}
+                        alt="수출 서명·인장 통합 이미지"
+                        style={{
+                          width: `${brandingMeta.signatureWidthMm}mm`,
+                          height: `${brandingMeta.signatureHeightMm}mm`,
+                          objectFit: 'contain',
+                          maxWidth: '100%',
+                        }}
                       />
-                    ) : brandingMeta.hasSeal ? (
-                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                        ✓ 인장 등록됨 ({brandingMeta.sealWidthMm}×{brandingMeta.sealHeightMm}mm)
-                      </span>
                     ) : (
                       <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-500">
-                        인장 미등록
+                        서명·인장 미등록 ({brandingMeta.signatureWidthMm}×{brandingMeta.signatureHeightMm}mm)
                       </span>
                     )}
-                    {pendingSigData ? (
-                      <img
-                        src={pendingSigData}
-                        alt="등록 예정 서명 이미지"
-                        className="h-10 max-w-[120px] object-contain"
-                      />
-                    ) : brandingMeta.hasSignature ? (
-                      <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                        ✓ 서명 등록됨 ({brandingMeta.signatureWidthMm}×{brandingMeta.signatureHeightMm}mm)
-                      </span>
-                    ) : null}
                   </div>
                   <div className="border-t border-slate-400 pt-1 text-xs">
                     <p className="font-bold text-slate-900">{bundle.shipper.signerName || 'Authorized Signatory'}</p>

@@ -61,16 +61,21 @@ export async function renderExportPdf(
   const kinds: SingleDocKind[] =
     docType === 'ALL' ? ['OFFER', 'PI', 'CI', 'PL'] : [docType];
 
-  const sealBuf = branding?.sealImageBase64
-    ? Buffer.from(branding.sealImageBase64, 'base64')
-    : null;
-  const sigBuf = branding?.signatureImageBase64
-    ? Buffer.from(branding.signatureImageBase64, 'base64')
-    : null;
-  const sealW = mmToPt(branding?.sealWidthMm ?? 24);
-  const sealH = mmToPt(branding?.sealHeightMm ?? 24);
-  const sigW = mmToPt(branding?.signatureWidthMm ?? 42);
-  const sigH = mmToPt(branding?.signatureHeightMm ?? 16);
+  const combinedBase64 = branding?.signatureImageBase64 || branding?.sealImageBase64;
+  const sigBuf = combinedBase64 ? Buffer.from(combinedBase64, 'base64') : null;
+  const sigW = mmToPt(
+    branding?.signatureImageBase64
+      ? (branding?.signatureWidthMm ?? 45)
+      : (branding?.sealWidthMm ?? 45),
+  );
+  const sigH = mmToPt(
+    branding?.signatureImageBase64
+      ? (branding?.signatureHeightMm ?? 25)
+      : (branding?.sealHeightMm ?? 25),
+  );
+  const sealBuf: Buffer | null = null;
+  const sealW = sigW;
+  const sealH = sigH;
 
   return new Promise((resolve, reject) => {
     const pdf = new PDFDocument({
@@ -272,6 +277,13 @@ function renderSingleDocument(
             `Origin: ${bundle.terms.countryOfOrigin}`,
             `Delivery Term: ${bundle.terms.deliveryTerm}`,
             `Payment Term: ${bundle.terms.paymentTerm}`,
+            ...(bundle.bank.bankName || bundle.bank.swiftCode || bundle.bank.accountNo
+              ? [
+                  `Bank: ${bundle.bank.bankName || '-'}${bundle.bank.swiftCode ? ` / SWIFT: ${bundle.bank.swiftCode}` : ''}`,
+                  ...(bundle.bank.bankAddress ? [`Bank Addr: ${bundle.bank.bankAddress}`] : []),
+                  `Account No.: ${bundle.bank.accountNo || '-'}${bundle.bank.beneficiary ? ` (${bundle.bank.beneficiary})` : ''}`,
+                ]
+              : []),
             `Packages: ${totals.totalCartons} CTN(S)  |  G.W.: ${totals.totalGrossWeightKg.toFixed(2)} kg  |  ${totals.totalCbm.toFixed(3)} CBM`,
           ].join('\n');
 
@@ -542,7 +554,7 @@ function renderSingleDocument(
     });
 
   const stampAreaTop = y + 16;
-  const stampAreaH = Math.max(46, ctx.sealH, ctx.sigH);
+  const stampAreaH = Math.max(46, ctx.sigH);
 
   if (ctx.sigBuf) {
     pdf.image(ctx.sigBuf, signX + 4, stampAreaTop + (stampAreaH - ctx.sigH) / 2, {
@@ -553,16 +565,7 @@ function renderSingleDocument(
       .font(fontReg)
       .fontSize(7.5)
       .fillColor('#9CA3AF')
-      .text('(Authorized Signature)', signX + 4, stampAreaTop + 16, { width: 100 });
-  }
-
-  if (ctx.sealBuf) {
-    pdf.image(
-      ctx.sealBuf,
-      signX + signBlockW - ctx.sealW - 8,
-      stampAreaTop + (stampAreaH - ctx.sealH) / 2,
-      { width: ctx.sealW, height: ctx.sealH },
-    );
+      .text('(Authorized Signature & Stamp)', signX + 4, stampAreaTop + 16, { width: 140 });
   }
 
   const lineY = stampAreaTop + stampAreaH + 4;

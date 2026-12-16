@@ -194,6 +194,35 @@ async function callJson<T>(
   return data;
 }
 
+export interface ExportSavedDefaults {
+  shipper?: Partial<ExportBundle['shipper']>;
+  bank?: Partial<ExportBundle['bank']>;
+  terms?: Partial<
+    Pick<
+      ExportBundle['terms'],
+      | 'countryOfOrigin'
+      | 'deliveryTerm'
+      | 'paymentTerm'
+      | 'portOfLoading'
+      | 'carrier'
+      | 'currency'
+      | 'remarks'
+    >
+  >;
+}
+
+export interface ExportBrandingMeta {
+  hasSeal: boolean;
+  hasSignature: boolean;
+  inheritedOfficialSeal: boolean;
+  sealWidthMm: number;
+  sealHeightMm: number;
+  signatureWidthMm: number;
+  signatureHeightMm: number;
+  signatureDataUrl?: string;
+  savedDefaults?: ExportSavedDefaults | null;
+}
+
 export const exportDocsApi = {
   searchHs(companyId: string, query: string, category = 'ALL', ai = false) {
     const params = new URLSearchParams({
@@ -268,17 +297,11 @@ export const exportDocsApi = {
   },
 
   getBranding(companyId: string) {
-    return callJson<{
-      hasSeal: boolean;
-      hasSignature: boolean;
-      inheritedOfficialSeal: boolean;
-      sealWidthMm: number;
-      sealHeightMm: number;
-      signatureWidthMm: number;
-      signatureHeightMm: number;
-    }>(companyId, `/api/companies/${encodeURIComponent(companyId)}/branding`, {
-      method: 'GET',
-    });
+    return callJson<ExportBrandingMeta>(
+      companyId,
+      `/api/companies/${encodeURIComponent(companyId)}/branding`,
+      { method: 'GET' },
+    );
   },
 
   saveBranding(
@@ -290,20 +313,17 @@ export const exportDocsApi = {
       signatureImageBase64?: string;
       signatureWidthMm?: number;
       signatureHeightMm?: number;
+      savedDefaults?: ExportSavedDefaults;
     },
   ) {
-    return callJson<{
-      hasSeal: boolean;
-      hasSignature: boolean;
-      inheritedOfficialSeal: boolean;
-      sealWidthMm: number;
-      sealHeightMm: number;
-      signatureWidthMm: number;
-      signatureHeightMm: number;
-    }>(companyId, `/api/companies/${encodeURIComponent(companyId)}/branding`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+    return callJson<ExportBrandingMeta>(
+      companyId,
+      `/api/companies/${encodeURIComponent(companyId)}/branding`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    );
   },
 
   listDrafts(companyId: string) {
