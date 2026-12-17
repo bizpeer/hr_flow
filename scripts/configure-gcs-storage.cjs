@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Storage } = require('../functions/node_modules/@google-cloud/storage');
 
-const BUCKET_NAME = process.env.GCS_BUCKET_NAME || 'weberp-8f25f.firebasestorage.app';
+const BUCKET_NAME = process.env.GCS_BUCKET_NAME || 'weberp-8f25f-seoul';
 const APPLY = process.argv.includes('--apply');
 
 const corsConfig = JSON.parse(

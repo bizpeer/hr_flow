@@ -25,8 +25,12 @@ const { createErpCustodyService } = require('./erp-custody-service');
 const { renderErpDocumentPdf } = require('./erp-document-pdf');
 
 initializeApp();
-const dependencies = () => ({ db: getFirestore('(default)'), auth: getAuth(), bucket: getStorage().bucket('weberp-8f25f.firebasestorage.app') });
-const callable = (handler, options = {}) => onCall({ maxInstances: 10, timeoutSeconds: 60, ...options }, async request => {
+const IS_EMULATOR = process.env.FUNCTIONS_EMULATOR === 'true' || process.env.HR_FLOW_E2E_RUN === '1';
+const REGION = process.env.FUNCTIONS_REGION || (IS_EMULATOR ? 'us-central1' : 'asia-northeast3');
+const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || (IS_EMULATOR ? '(default)' : 'hrflow-seoul');
+const STORAGE_BUCKET = process.env.STORAGE_BUCKET || (IS_EMULATOR ? 'weberp-8f25f.firebasestorage.app' : 'weberp-8f25f-seoul');
+const dependencies = () => ({ db: getFirestore(DATABASE_ID), auth: getAuth(), bucket: getStorage().bucket(STORAGE_BUCKET) });
+const callable = (handler, options = {}) => onCall({ region: REGION, maxInstances: 10, timeoutSeconds: 60, ...options }, async request => {
   try {
     const dep = dependencies();
     if (request.auth) {
@@ -65,13 +69,13 @@ exports.adminSyncCompanyDomain = callable((request, dep) => createAdminSecurityS
 exports.adminDeleteCompanyData = callable((request, dep) => createAdminSecurityService(dep).deleteCompany(request), { timeoutSeconds: 540, memory: '512MiB' });
 exports.checkDeploymentStatus = callable(async (request, { db }) => {
   await authorizeContext({ db, request, roles: ['SUPER_ADMIN'] });
-  return { version: '3.0.0', deployedAt: new Date().toISOString(), environment: 'production', databaseId: '(default)', status: 'healthy' };
+  return { version: '3.1.0', deployedAt: new Date().toISOString(), environment: 'production', region: REGION, databaseId: DATABASE_ID, storageBucket: STORAGE_BUCKET, status: 'healthy' };
 });
-exports.uploadCompanyAttachment = onRequest({ maxInstances: 10, memory: '512MiB', timeoutSeconds: 120 }, (req, res) => createAttachmentService(dependencies()).upload(req, res));
-exports.downloadCompanyAttachment = onRequest({ maxInstances: 10, memory: '512MiB', timeoutSeconds: 120 }, (req, res) => createAttachmentService(dependencies()).download(req, res));
+exports.uploadCompanyAttachment = onRequest({ region: REGION, maxInstances: 10, memory: '512MiB', timeoutSeconds: 120 }, (req, res) => createAttachmentService(dependencies()).upload(req, res));
+exports.downloadCompanyAttachment = onRequest({ region: REGION, maxInstances: 10, memory: '512MiB', timeoutSeconds: 120 }, (req, res) => createAttachmentService(dependencies()).download(req, res));
 
 const attachmentCleanupTrigger = category => onDocumentWritten(
-  { document: `${category}/{docId}`, database: '(default)', maxInstances: 5, memory: '256MiB' },
+  { document: `${category}/{docId}`, database: DATABASE_ID, region: REGION, maxInstances: 5, memory: '256MiB' },
   async event => {
     const before = event.data?.before?.exists ? event.data.before.data() : null;
     const after = event.data?.after?.exists ? event.data.after.data() : null;

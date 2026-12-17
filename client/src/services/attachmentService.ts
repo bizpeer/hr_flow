@@ -1,4 +1,4 @@
-import { auth, functions } from '../firebase';
+import { auth, functions, functionsRegion } from '../firebase';
 import { useAuthStore } from '../store/authStore';
 import { optimizeAttachmentImage } from '../utils/imageOptimize';
 import type { DraftingAttachment } from './officialLetterService';
@@ -77,7 +77,7 @@ async function request<T>(endpoint: string, query: URLSearchParams, init: Reques
   try {
     const token = await user.getIdToken();
     if (scope !== attachmentSessionKey()) throw new Error('로그인 또는 소속 정보가 변경되었습니다. 다시 시도해 주세요.');
-    const response = await fetch(`https://us-central1-${projectId}.cloudfunctions.net/${endpoint}?${query}`, {
+    const response = await fetch(`https://${functionsRegion}-${projectId}.cloudfunctions.net/${endpoint}?${query}`, {
       ...init, headers: { ...init.headers, Authorization: `Bearer ${token}` },
       credentials: 'omit', cache: 'no-store', redirect: 'error', signal: controller.signal,
     });

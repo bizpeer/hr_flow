@@ -15,12 +15,21 @@
   },
   "firestore": [
     {
+      "database": "hrflow-seoul",
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
+    },
+    {
       "database": "(default)",
       "rules": "firestore.rules",
       "indexes": "firestore.indexes.json"
     }
   ],
   "storage": [
+    {
+      "bucket": "weberp-8f25f-seoul",
+      "rules": "storage.rules"
+    },
     {
       "bucket": "weberp-8f25f.firebasestorage.app",
       "rules": "storage.rules"

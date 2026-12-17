@@ -156,7 +156,7 @@ export interface ExportDraftSummary {
 export type ExportDocType = 'OFFER' | 'PI' | 'CI' | 'PL' | 'ALL';
 
 const DEFAULT_EXPORT_SERVICE_URL =
-  'https://exportdocs-ln54hq62oa-uc.a.run.app';
+  'https://asia-northeast3-weberp-8f25f.cloudfunctions.net/exportDocs';
 
 function serviceBaseUrl(): string {
   const configured = String(import.meta.env.VITE_EXPORT_DOCS_URL || '').trim();

@@ -32,11 +32,20 @@ export const auth = getAuth(app);
 
 // Initialize Cloud Firestore and get a reference to the service
 import { getFirestore } from "firebase/firestore";
-const dbId = import.meta.env.VITE_FIREBASE_DATABASE_ID || "(default)";
+const isDemoEmulator =
+  import.meta.env.VITE_FIREBASE_USE_EMULATORS === "true" ||
+  String(firebaseConfig.projectId || "").startsWith("demo-");
+const rawDbId = String(import.meta.env.VITE_FIREBASE_DATABASE_ID || "").trim();
+const dbId = isDemoEmulator
+  ? "(default)"
+  : (rawDbId && rawDbId !== "(default)" ? rawDbId : "hrflow-seoul");
 console.log(`[Firebase] Initializing Firestore with Database ID: ${dbId}`);
 
 // (default) 데이터베이스일 경우와 특정 ID를 사용할 경우를 구분하여 초기화
 export const db = dbId === "(default)" ? getFirestore(app) : getFirestore(app, dbId);
 
-// Initialize Cloud Functions
-export const functions = getFunctions(app);
+// Initialize Cloud Functions (Seoul region in production, us-central1 in isolated E2E emulator)
+export const functionsRegion = isDemoEmulator
+  ? "us-central1"
+  : (String(import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION || "").trim() || "asia-northeast3");
+export const functions = getFunctions(app, functionsRegion);

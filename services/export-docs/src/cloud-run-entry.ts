@@ -30,7 +30,7 @@ function getHandler() {
 
 export const exportDocs = onRequest(
   {
-    region: 'us-central1',
+    region: 'asia-northeast3',
     memory: '512MiB',
     timeoutSeconds: 120,
     maxInstances: 10,

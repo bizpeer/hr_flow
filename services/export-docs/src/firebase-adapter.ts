@@ -93,13 +93,15 @@ function httpError(status: number, message: string): Error & { status: number } 
 }
 
 const DEFAULT_STORAGE_BUCKET =
-  process.env.FIREBASE_STORAGE_BUCKET || 'weberp-8f25f.firebasestorage.app';
+  process.env.FIREBASE_STORAGE_BUCKET || 'weberp-8f25f-seoul';
+const DEFAULT_FIRESTORE_DATABASE_ID =
+  process.env.FIRESTORE_DATABASE_ID || 'hrflow-seoul';
 
 export function createFirebaseExportBackend(): ExportPersistenceBackend {
   if (getApps().length === 0) {
     initializeApp();
   }
-  const db = getFirestore('(default)');
+  const db = getFirestore(DEFAULT_FIRESTORE_DATABASE_ID);
   const auth = getAuth();
   const bucket = getStorage().bucket(DEFAULT_STORAGE_BUCKET);
 
