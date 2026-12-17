@@ -215,7 +215,8 @@ async function clearFixtures() {
   // Only this run's company IDs and exact UIDs may be removed. No project-wide
   // clear/reset endpoint is used, even though this is an ephemeral demo project.
   for (const companyId of [current.fixtures.companyA, current.fixtures.companyB]) {
-    for (const name of ['erpItems', 'erpWarehouses', 'erpPartners', 'erpKeys', 'erpInventory', 'erpAudit', 'erpImports', 'erpMovements', 'erpDocuments', 'erpState', 'erpImportReceipts', 'erpCorrections', 'erpMovementLinks', 'erpIssuedDocuments', 'erpIssueCounters', 'erpIssueAllocations', 'erpPrintSettings', 'erpSupplierPayments', 'erpReceipts', 'erpReceiptJobs', 'erpSettlements', 'erpSettlementJobs', 'erpCustodyLots', 'erpBorrowings', 'erpCustodyJobs', 'erpClosePlans','erpCloseChecklists','erpGovernance', 'erpApprovals', 'erpChangeHistory','erpReviewConfirmations','erpReviewInbox','erpReviewState', 'erpMonthCloses', 'erpCloseMonths']) {
+    await attempt(() => current.bucket.deleteFiles({ prefix: `companies/${companyId}/`, force: true }));
+    for (const name of ['storageMetrics', 'erpItems', 'erpWarehouses', 'erpPartners', 'erpKeys', 'erpInventory', 'erpAudit', 'erpImports', 'erpMovements', 'erpDocuments', 'erpState', 'erpImportReceipts', 'erpCorrections', 'erpMovementLinks', 'erpIssuedDocuments', 'erpIssueCounters', 'erpIssueAllocations', 'erpPrintSettings', 'erpSupplierPayments', 'erpReceipts', 'erpReceiptJobs', 'erpSettlements', 'erpSettlementJobs', 'erpCustodyLots', 'erpBorrowings', 'erpCustodyJobs', 'erpClosePlans','erpCloseChecklists','erpGovernance', 'erpApprovals', 'erpChangeHistory','erpReviewConfirmations','erpReviewInbox','erpReviewState', 'erpMonthCloses', 'erpCloseMonths']) {
       await attempt(() => current.db.recursiveDelete(current.db.doc(`companies/${companyId}`).collection(name)));
     }
     for (const collection of ['expenses', 'leaves', 'attendance', 'notices', 'audit_logs', 'salary_history', 'payroll_records', 'payroll_drafts']) {
@@ -225,7 +226,6 @@ async function clearFixtures() {
           ? current.db.recursiveDelete(record.ref) : record.ref.delete());
       });
     }
-    await attempt(() => current.bucket.deleteFiles({ prefix: `companies/${companyId}/` }));
     await attempt(() => current.db.doc(`officialLetterSettings/${companyId}`).delete());
   }
   for (const reference of current.documentPaths) await attempt(() => current.db.doc(reference).delete());
