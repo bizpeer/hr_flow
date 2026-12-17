@@ -74,7 +74,7 @@ test('attachment HTTP verifies bearer revocation, denies missing identity and li
 });
 
 test('both production origins allow attachment preflights but never authorize anonymous requests', async () => {
-  for (const origin of ['https://hr-flow.pages.dev', 'https://hr-flow-chj.pages.dev']) {
+  for (const origin of ['https://hr-flow.pages.dev', 'https://hr-flow-chj.pages.dev', 'https://work-flow.trade']) {
     for (const [action, method] of [['upload', 'POST'], ['download', 'GET']]) {
       const f = fixture();
       const preflight = await f.invoke(action, null, { method: 'OPTIONS', headers: { Origin: origin } });
@@ -96,7 +96,9 @@ test('both production origins allow attachment preflights but never authorize an
 test('attachment CORS rejects lookalikes, suffixes, subdomains, non-HTTPS and alternate ports', async () => {
   const origins = ['https://hr-flow-chj-pages.dev', 'https://hr-flow-chj.pages.dev.attacker.invalid',
     'https://preview.hr-flow-chj.pages.dev', 'http://hr-flow-chj.pages.dev',
-    'https://hr-flow-chj.pages.dev:8443', 'https://other.pages.dev'];
+    'https://hr-flow-chj.pages.dev:8443', 'https://other.pages.dev',
+    'https://work-flow.trade.attacker.invalid', 'https://sub.work-flow.trade',
+    'http://work-flow.trade', 'https://work-flow.trade:8443'];
   for (const origin of origins) {
     for (const action of ['upload', 'download']) {
       const f = fixture();
@@ -113,20 +115,22 @@ test('attachment CORS rejects lookalikes, suffixes, subdomains, non-HTTPS and al
 });
 
 test('the new production origin retains attachment tenant and department authorization', async () => {
-  const f = fixture();
-  await f.seed();
-  const headers = { Origin: 'https://hr-flow-chj.pages.dev' };
-  for (const uid of ['foreign', 'wrong-division', 'peer', 'revoked']) {
-    const response = await f.invoke('download', uid, { headers });
-    assert.equal(response.statusCode, uid === 'revoked' ? 401 : 403);
-    assert.equal(response.headers['access-control-allow-origin'], headers.Origin);
-    assert.equal(Buffer.isBuffer(response.body), false);
+  for (const origin of ['https://hr-flow-chj.pages.dev', 'https://work-flow.trade']) {
+    const f = fixture();
+    await f.seed();
+    const headers = { Origin: origin };
+    for (const uid of ['foreign', 'wrong-division', 'peer', 'revoked']) {
+      const response = await f.invoke('download', uid, { headers });
+      assert.equal(response.statusCode, uid === 'revoked' ? 401 : 403);
+      assert.equal(response.headers['access-control-allow-origin'], headers.Origin);
+      assert.equal(Buffer.isBuffer(response.body), false);
+    }
+    const owner = await f.invoke('download', 'owner', { headers });
+    assert.equal(owner.statusCode, 200);
+    assert.deepEqual(owner.body, png);
+    assert.ok(f.verification.every(entry => entry.checkRevoked === true));
+    assert.equal(f.files.size, 1);
   }
-  const owner = await f.invoke('download', 'owner', { headers });
-  assert.equal(owner.statusCode, 200);
-  assert.deepEqual(owner.body, png);
-  assert.ok(f.verification.every(entry => entry.checkRevoked === true));
-  assert.equal(f.files.size, 1);
 });
 
 test('upload checks current account readiness, company status and entitlement before saving', async () => {

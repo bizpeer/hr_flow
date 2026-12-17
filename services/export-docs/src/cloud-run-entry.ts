@@ -18,6 +18,7 @@ function getHandler() {
         allowedOrigins: [
           'https://hr-flow-chj.pages.dev',
           'https://hr-flow.pages.dev',
+          'https://work-flow.trade',
           'http://localhost:5173',
           'http://127.0.0.1:5173',
         ],

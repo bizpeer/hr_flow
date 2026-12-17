@@ -242,6 +242,7 @@ export function createExportDocsService(options: ExportServiceOptions = {}) {
       options.allowedOrigins ?? [
         'https://hr-flow-chj.pages.dev',
         'https://hr-flow.pages.dev',
+        'https://work-flow.trade',
         'http://localhost:5173',
         'http://127.0.0.1:5173',
       ]
@@ -309,7 +310,7 @@ export function createExportDocsService(options: ExportServiceOptions = {}) {
 
   function applyCors(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     const origin = req.headers.origin;
-    if (origin && (allowedOrigins.has(origin) || origin.endsWith('.hr-flow.pages.dev') || origin.endsWith('.hr-flow-chj.pages.dev'))) {
+    if (origin && allowedOrigins.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');

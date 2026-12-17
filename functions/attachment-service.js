@@ -6,6 +6,7 @@ const { adjustCompanyStorageUsage } = require('./attachment-lifecycle');
 const origins = new Set([
   'https://hr-flow.pages.dev',
   'https://hr-flow-chj.pages.dev',
+  'https://work-flow.trade',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'http://localhost:5176',

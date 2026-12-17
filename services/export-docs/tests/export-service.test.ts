@@ -264,7 +264,7 @@ test('4. Stamp & Signature security validation, formula-injection defense, and A
 
 test('5. Standalone Webservice HTTP REST API & HR-Flow auth/tenant guard verification', async () => {
   const { server } = createExportDocsService({
-    allowedOrigins: ['https://hr-flow-chj.pages.dev'],
+    allowedOrigins: ['https://hr-flow-chj.pages.dev', 'https://work-flow.trade'],
     externalHs: {
       customsApiKey: 'mock-customs-key',
       fetchImpl: async () =>
@@ -304,6 +304,17 @@ test('5. Standalone Webservice HTTP REST API & HR-Flow auth/tenant guard verific
     });
     assert.equal(healthRes.status, 200);
     assert.equal(healthRes.headers.get('access-control-allow-origin'), 'https://hr-flow-chj.pages.dev');
+
+    const tradeRes = await fetch(`${baseUrl}/api/health`, {
+      headers: { Origin: 'https://work-flow.trade' },
+    });
+    assert.equal(tradeRes.status, 200);
+    assert.equal(tradeRes.headers.get('access-control-allow-origin'), 'https://work-flow.trade');
+
+    for (const badOrigin of ['http://work-flow.trade', 'https://sub.work-flow.trade', 'http://evil.hr-flow-chj.pages.dev']) {
+      const badRes = await fetch(`${baseUrl}/api/health`, { headers: { Origin: badOrigin } });
+      assert.equal(badRes.headers.get('access-control-allow-origin'), null, `Must reject ${badOrigin}`);
+    }
 
     // Public HS search & exact code lookup + static UI HTML
     const uiRes = await fetch(`${baseUrl}/`);
