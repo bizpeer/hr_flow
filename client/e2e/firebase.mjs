@@ -18,5 +18,6 @@ export const auth = getAuth(app);
 connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
 export const db = getFirestore(app, '(default)');
 connectFirestoreEmulator(db, '127.0.0.1', 8080);
-export const functions = getFunctions(app, 'us-central1');
+export const functionsRegion = 'us-central1';
+export const functions = getFunctions(app, functionsRegion);
 connectFunctionsEmulator(functions, '127.0.0.1', 5001);

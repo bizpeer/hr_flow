@@ -14,6 +14,10 @@ const origins = new Set([
 const SIGNED_UPLOAD_TTL_MS = 120 * 1000; // 2 minutes
 const SIGNED_READ_TTL_MS = 90 * 1000; // 90 seconds
 
+const MIGRATED_LEGACY_BUCKETS = {
+  'weberp-8f25f-seoul': ['weberp-8f25f-seoul', 'weberp-8f25f.firebasestorage.app'],
+};
+
 function legacyAttachmentPath(url, bucketName) {
   try {
     const parsed = new URL(url);
@@ -24,10 +28,14 @@ function legacyAttachmentPath(url, bucketName) {
       parsed.password ||
       parsed.port
     ) return null;
-    const prefix = `/v0/b/${bucketName}/o/`;
-    return parsed.pathname.startsWith(prefix)
-      ? decodeURIComponent(parsed.pathname.slice(prefix.length))
-      : null;
+    const allowedBuckets = MIGRATED_LEGACY_BUCKETS[bucketName] || [bucketName];
+    for (const candidate of allowedBuckets) {
+      const prefix = `/v0/b/${candidate}/o/`;
+      if (parsed.pathname.startsWith(prefix)) {
+        return decodeURIComponent(parsed.pathname.slice(prefix.length));
+      }
+    }
+    return null;
   } catch { return null; }
 }
 
