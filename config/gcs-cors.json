@@ -1,0 +1,22 @@
+[
+  {
+    "origin": [
+      "https://hr-flow-chj.pages.dev",
+      "https://hr-flow.pages.dev",
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+      "http://localhost:5176",
+      "http://127.0.0.1:5176"
+    ],
+    "method": ["GET", "PUT", "HEAD", "OPTIONS"],
+    "responseHeader": [
+      "Content-Type",
+      "Content-Length",
+      "Content-Disposition",
+      "ETag",
+      "x-goog-meta-owneruid",
+      "x-goog-content-length-range"
+    ],
+    "maxAgeSeconds": 3600
+  }
+]

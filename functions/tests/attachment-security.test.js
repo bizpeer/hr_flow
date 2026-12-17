@@ -241,3 +241,126 @@ test('download rejects unsafe metadata, mismatched magic and objects larger than
     file => file.bytes = Buffer.from('<html>'), file => file.bytes = Buffer.alloc(MAX_BYTES + 1),
   ]) { const f = fixture(), path = await f.seed(); mutate(f.files.get(path)); assert.equal((await f.invoke('download')).statusCode, 400); }
 });
+
+test('Phase 2: V4 signed upload issues staging URL, validates magic bytes on finalize, enforces tenant isolation, and falls back to proxy when unsupported', async () => {
+  const { cleanupAttachmentObject } = require('../attachment-lifecycle');
+  const f = fixture();
+  const signedUrls = [];
+  const origFile = f.bucket.file;
+  f.bucket.file = path => {
+    const base = origFile(path);
+    return {
+      ...base,
+      getSignedUrl: async opts => {
+        signedUrls.push({ path, opts });
+        return [`https://storage.googleapis.com/${f.bucket.name}/${encodeURIComponent(path)}?X-Goog-Algorithm=GOOG4-RSA-SHA256&action=${opts.action}`];
+      },
+      copy: async targetFile => {
+        const src = f.files.get(path);
+        if (!src) throw Object.assign(new Error('missing'), { code: 404 });
+        await targetFile.save(src.bytes, { preconditionOpts: { ifGenerationMatch: 0 }, metadata: src.metadata });
+      },
+      setMetadata: async meta => {
+        const entry = f.files.get(path);
+        if (entry) entry.metadata = { ...entry.metadata, ...meta };
+      },
+      download: async opts => {
+        const entry = f.files.get(path);
+        if (!entry) throw Object.assign(new Error('missing'), { code: 404 });
+        if (opts && typeof opts.start === 'number') {
+          return [Buffer.from(entry.bytes.subarray(opts.start, (opts.end ?? entry.bytes.length - 1) + 1))];
+        }
+        return base.download(opts);
+      },
+    };
+  };
+
+  // 1. Signed upload init
+  const initRes = await f.invoke('upload', 'owner', {
+    query: { category: 'expenses', mode: 'signed-upload' },
+    headers: { 'Content-Type': 'application/json' },
+    body: { contentType: 'image/png', size: png.length, name: '영수증.png' },
+  });
+  assert.equal(initRes.statusCode, 200);
+  assert.equal(initRes.body.mode, 'signed-upload');
+  assert.match(initRes.body.stagingPath, /^staging\/a\/expenses\/owner\/[a-f0-9-]+\.png$/);
+  assert.match(initRes.body.uploadUrl, /^https:\/\/storage\.googleapis\.com\//);
+
+  // Simulate direct browser PUT into GCS staging path
+  f.files.set(initRes.body.stagingPath, { bytes: Buffer.from(png), metadata: { contentType: 'image/png', size: String(png.length) } });
+
+  // 2. Cross-tenant / other-user finalize must be rejected 403
+  const crossFin = await f.invoke('upload', 'peer', {
+    query: { category: 'expenses', mode: 'finalize' },
+    headers: { 'Content-Type': 'application/json' },
+    body: { stagingPath: initRes.body.stagingPath, name: '영수증.png' },
+  });
+  assert.equal(crossFin.statusCode, 403);
+
+  // 3. Owner finalize moves staging -> immutable companies/a/expenses/owner/... and deletes staging
+  const finRes = await f.invoke('upload', 'owner', {
+    query: { category: 'expenses', mode: 'finalize' },
+    headers: { 'Content-Type': 'application/json' },
+    body: { stagingPath: initRes.body.stagingPath, name: '영수증.png' },
+  });
+  assert.equal(finRes.statusCode, 200);
+  assert.match(finRes.body.path, /^companies\/a\/expenses\/owner\/[a-f0-9-]+\.png$/);
+  assert.equal(finRes.body.meta.sizeBytes, png.length);
+  assert.equal(finRes.body.meta.contentType, 'image/png');
+  assert.equal(f.files.has(initRes.body.stagingPath), false);
+  assert.equal(f.files.has(finRes.body.path), true);
+
+  // 4. Spoofed magic bytes in staging must be rejected 400 and cleaned up
+  const badStaging = 'staging/a/expenses/owner/00000000-0000-4000-8000-000000000099.png';
+  f.files.set(badStaging, { bytes: Buffer.from('<script>alert(1)</script>'), metadata: { contentType: 'image/png', size: '25' } });
+  const spoofRes = await f.invoke('upload', 'owner', {
+    query: { category: 'expenses', mode: 'finalize' },
+    headers: { 'Content-Type': 'application/json' },
+    body: { stagingPath: badStaging, name: 'fake.png' },
+  });
+  assert.equal(spoofRes.statusCode, 400);
+  assert.equal(f.files.has(badStaging), false);
+
+  // 5. V4 signed download enforces tenant/owner/manager RBAC
+  f.records.set('expenses/record', {
+    companyId: 'a', userId: 'owner', divisionId: 'one',
+    attachmentPath: finRes.body.path, attachmentName: '영수증.png',
+  });
+  const dlOwner = await f.invoke('download', 'owner', { query: { category: 'expenses', documentId: 'record', mode: 'signed-url' } });
+  assert.equal(dlOwner.statusCode, 200);
+  assert.equal(dlOwner.body.mode, 'signed-url');
+  assert.match(dlOwner.body.url, /^https:\/\/storage\.googleapis\.com\//);
+  assert.equal((await f.invoke('download', 'foreign', { query: { category: 'expenses', documentId: 'record', mode: 'signed-url' } })).statusCode, 403);
+
+  // 6. Document delete cleanup removes GCS object and ignores foreign paths
+  const rejectedCleanup = await cleanupAttachmentObject({
+    db: null, bucket: f.bucket, companyId: 'b', category: 'expenses', attachmentPath: finRes.body.path,
+  });
+  assert.equal(rejectedCleanup.deleted, false);
+  assert.equal(f.files.has(finRes.body.path), true);
+
+  const okCleanup = await cleanupAttachmentObject({
+    db: null, bucket: f.bucket, companyId: 'a', category: 'expenses', attachmentPath: finRes.body.path,
+  });
+  assert.equal(okCleanup.deleted, true);
+  assert.equal(okCleanup.reclaimedBytes, png.length);
+  assert.equal(f.files.has(finRes.body.path), false);
+});
+
+test('Phase 2: signed-upload and signed-url gracefully report proxy fallback when bucket lacks getSignedUrl', async () => {
+  const f = fixture();
+  const initRes = await f.invoke('upload', 'owner', {
+    query: { category: 'expenses', mode: 'signed-upload' },
+    headers: { 'Content-Type': 'application/json' },
+    body: { contentType: 'image/png', size: png.length, name: '영수증.png' },
+  });
+  assert.equal(initRes.statusCode, 200);
+  assert.equal(initRes.body.mode, 'proxy');
+
+  await f.seed();
+  const dlRes = await f.invoke('download', 'owner', {
+    query: { category: 'expenses', documentId: 'record', mode: 'signed-url' },
+  });
+  assert.equal(dlRes.statusCode, 200);
+  assert.equal(dlRes.body.mode, 'proxy');
+});

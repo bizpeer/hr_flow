@@ -1,4 +1,5 @@
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
+const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore } = require('firebase-admin/firestore');
@@ -9,6 +10,7 @@ const { createMemberService } = require('./member-service');
 const { createAccountSecurityService } = require('./account-security-service');
 const { createAdminSecurityService } = require('./admin-security-service');
 const { createAttachmentService } = require('./attachment-service');
+const { cleanupAttachmentObject } = require('./attachment-lifecycle');
 const { createPayrollService } = require('./payroll-service');
 const { renderMonthlyPayrollPdf, renderAnnualPayrollPdf } = require('./payroll-pdf');
 const { authorizeContext } = require('./security-context');
@@ -67,3 +69,21 @@ exports.checkDeploymentStatus = callable(async (request, { db }) => {
 });
 exports.uploadCompanyAttachment = onRequest({ maxInstances: 10, memory: '512MiB', timeoutSeconds: 120 }, (req, res) => createAttachmentService(dependencies()).upload(req, res));
 exports.downloadCompanyAttachment = onRequest({ maxInstances: 10, memory: '512MiB', timeoutSeconds: 120 }, (req, res) => createAttachmentService(dependencies()).download(req, res));
+
+const attachmentCleanupTrigger = category => onDocumentWritten(
+  { document: `${category}/{docId}`, database: '(default)', maxInstances: 5, memory: '256MiB' },
+  async event => {
+    const before = event.data?.before?.exists ? event.data.before.data() : null;
+    const after = event.data?.after?.exists ? event.data.after.data() : null;
+    const prevPath = typeof before?.attachmentPath === 'string' ? before.attachmentPath : '';
+    const nextPath = typeof after?.attachmentPath === 'string' ? after.attachmentPath : '';
+    if (!prevPath || prevPath === nextPath) return;
+    const companyId = typeof before?.companyId === 'string' ? before.companyId : '';
+    if (!companyId) return;
+    const { db, bucket } = dependencies();
+    await cleanupAttachmentObject({ db, bucket, companyId, category, attachmentPath: prevPath });
+  },
+);
+exports.onExpenseAttachmentCleanup = attachmentCleanupTrigger('expenses');
+exports.onLeaveAttachmentCleanup = attachmentCleanupTrigger('leaves');
+exports.onNoticeAttachmentCleanup = attachmentCleanupTrigger('notices');

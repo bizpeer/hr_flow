@@ -103,11 +103,16 @@ export const ExpenseForm: React.FC = () => {
       // 0. 초기화: undefined 방지를 위해 기본값 보장
       let finalPath = editingRequest?.attachmentPath || '';
       let finalName = fileName || editingRequest?.attachmentName || '';
+      let finalMeta: Record<string, unknown> | undefined;
 
       // 1. 파일 업로드 로직 (새 파일이 선택된 경우에만)
       if (selectedFile) {
         const uploaded = await uploadCompanyAttachment('expenses', selectedFile);
-        finalPath = uploaded.path; finalName = uploaded.name;
+        finalPath = uploaded.path;
+        finalName = uploaded.name;
+        if (uploaded.meta) {
+          finalMeta = { ...uploaded.meta };
+        }
       }
 
       // 2. 페이로드 구성 (모든 필드에 대해 undefined 방지 처리)
@@ -123,6 +128,7 @@ export const ExpenseForm: React.FC = () => {
         description: description || '',
         attachmentName: finalName || '',
         attachmentPath: finalPath,
+        ...(finalMeta ? { attachmentMeta: finalMeta } : {}),
         ...(selectedFile ? { attachmentUrl: '' } : {}),
         status: isEditing ? (editingRequest?.status || 'PENDING') : 'PENDING',
         updatedAt: new Date().toISOString()

@@ -1,13 +1,46 @@
 import { auth, functions } from '../firebase';
 import { useAuthStore } from '../store/authStore';
+import { optimizeAttachmentImage } from '../utils/imageOptimize';
 import type { DraftingAttachment } from './officialLetterService';
 
 export type AttachmentCategory = 'expenses' | 'leaves' | 'notices';
-export interface PrivateAttachment { path: string; name: string }
+export interface AttachmentMeta {
+  path: string;
+  name: string;
+  contentType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+export interface PrivateAttachment { path: string; name: string; meta?: AttachmentMeta }
 export interface AttachmentDownload { blob: Blob; name: string }
+
+interface SignedUploadInitResponse {
+  mode: 'signed-upload' | 'proxy';
+  uploadUrl?: string;
+  stagingPath?: string;
+  contentType?: string;
+  name?: string;
+}
+interface SignedDownloadResponse {
+  mode: 'signed-url' | 'proxy';
+  url?: string;
+  name?: string;
+  contentType?: string;
+  sizeBytes?: number;
+}
+
 const maxBytes = 10 * 1024 * 1024;
 const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isTrustedSignedStorageUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === 'https:' && parsed.hostname === 'storage.googleapis.com';
+  } catch {
+    return false;
+  }
+}
 
 export function validateDraftingFile(file: File): void {
   if (!file.size || file.size > maxBytes || !allowedTypes.includes(file.type)) throw new Error('10MB 이하 PNG, JPEG, WebP, GIF 또는 PDF 파일을 선택해 주세요.');
@@ -20,6 +53,7 @@ export function attachmentSessionKey(): string {
   return JSON.stringify([auth.currentUser?.uid, profile?.uid, profile?.companyId, profile?.role,
     profile?.divisionId, profile?.status, profile?.mustChangePassword]);
 }
+
 function filename(value: string): string {
   const characters = Array.from(value.replace(/[\\/]/g, '_')).map(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127 ? '_' : character);
   if (!characters.length) return '첨부파일';
@@ -27,6 +61,7 @@ function filename(value: string): string {
   const suffix = /\.(?:pdf|png|jpe?g|webp|gif)$/i.exec(characters.join(''))?.[0] || '';
   return characters.slice(0, 240 - Array.from(suffix).length).join('') + suffix;
 }
+
 async function request<T>(endpoint: string, query: URLSearchParams, init: RequestInit, read: (response: Response) => Promise<T>, signal?: AbortSignal): Promise<T> {
   const user = auth.currentUser;
   const profile = useAuthStore.getState().userData;
@@ -62,23 +97,154 @@ async function request<T>(endpoint: string, query: URLSearchParams, init: Reques
   } finally { window.clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
 }
 
-export async function uploadCompanyAttachment(category: AttachmentCategory, file: File, signal?: AbortSignal): Promise<PrivateAttachment> {
-  if (!file.size || file.size > maxBytes || !allowedTypes.includes(file.type)) throw new Error('10MB 이하 PNG, JPEG, WebP, GIF 또는 PDF 파일을 선택해 주세요.');
+function validateUploadedResult(
+  data: PrivateAttachment,
+  companyId: string | undefined,
+  category: AttachmentCategory,
+): PrivateAttachment {
+  if (
+    typeof data.path !== 'string' ||
+    !data.path.startsWith(`companies/${companyId}/${category}/`) ||
+    data.path.includes('..') ||
+    typeof data.name !== 'string'
+  ) {
+    throw new Error('첨부파일 저장 결과를 확인하지 못했습니다. 다시 시도해 주세요.');
+  }
+  const safeName = filename(data.name);
+  return {
+    path: data.path,
+    name: safeName,
+    ...(data.meta ? { meta: { ...data.meta, name: safeName } } : {}),
+  };
+}
+
+export async function uploadCompanyAttachment(category: AttachmentCategory, rawFile: File, signal?: AbortSignal): Promise<PrivateAttachment> {
+  if (!rawFile.size || rawFile.size > maxBytes || !allowedTypes.includes(rawFile.type)) {
+    throw new Error('10MB 이하 PNG, JPEG, WebP, GIF 또는 PDF 파일을 선택해 주세요.');
+  }
+  const file = await optimizeAttachmentImage(rawFile);
+  if (!file.size || file.size > maxBytes || !allowedTypes.includes(file.type)) {
+    throw new Error('10MB 이하 PNG, JPEG, WebP, GIF 또는 PDF 파일을 선택해 주세요.');
+  }
   const scope = attachmentSessionKey();
   const companyId = useAuthStore.getState().userData?.companyId;
+
+  // Phase 2: Attempt direct GCS V4 Signed URL upload (zero Functions memory buffering)
+  const initData = await request<SignedUploadInitResponse>(
+    'uploadCompanyAttachment',
+    new URLSearchParams({ category, mode: 'signed-upload' }),
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contentType: file.type, size: file.size, name: file.name }),
+    },
+    response => response.json() as Promise<SignedUploadInitResponse>,
+    signal,
+  );
+
+  if (
+    initData.mode === 'signed-upload' &&
+    typeof initData.uploadUrl === 'string' &&
+    typeof initData.stagingPath === 'string' &&
+    isTrustedSignedStorageUrl(initData.uploadUrl)
+  ) {
+    try {
+      const putResponse = await fetch(initData.uploadUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type },
+        body: file,
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        signal,
+      });
+      if (putResponse.ok) {
+        if (scope !== attachmentSessionKey()) {
+          throw new Error('로그인 또는 소속 정보가 변경되었습니다. 다시 시도해 주세요.');
+        }
+        const finalized = await request<PrivateAttachment>(
+          'uploadCompanyAttachment',
+          new URLSearchParams({ category, mode: 'finalize' }),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ stagingPath: initData.stagingPath, name: file.name }),
+          },
+          response => response.json() as Promise<PrivateAttachment>,
+          signal,
+        );
+        if (scope !== attachmentSessionKey()) {
+          throw new Error('로그인 또는 소속 정보가 변경되었습니다. 다시 시도해 주세요.');
+        }
+        return validateUploadedResult(finalized, companyId, category);
+      }
+    } catch (directError) {
+      if (signal?.aborted) throw directError;
+      if (directError instanceof Error && directError.message.includes('로그인 또는 소속 정보가 변경')) {
+        throw directError;
+      }
+      // Fall back seamlessly to authenticated proxy upload if direct GCS PUT is blocked (e.g. CORS/network)
+    }
+  }
+
+  // Fallback: authenticated Cloud Functions proxy upload
   const data = await request('uploadCompanyAttachment', new URLSearchParams({ category }), {
     method: 'POST', headers: { 'Content-Type': file.type, 'X-File-Name': encodeURIComponent(file.name) }, body: file,
   }, response => response.json() as Promise<PrivateAttachment>, signal);
   if (scope !== attachmentSessionKey()) throw new Error('로그인 또는 소속 정보가 변경되었습니다. 다시 시도해 주세요.');
-  if (typeof data.path !== 'string' || !data.path.startsWith(`companies/${companyId}/${category}/`) || data.path.includes('..') || typeof data.name !== 'string') {
-    throw new Error('첨부파일 저장 결과를 확인하지 못했습니다. 다시 시도해 주세요.');
-  }
-  return { path: data.path, name: filename(data.name) };
+  return validateUploadedResult(data, companyId, category);
 }
 
 export async function downloadCompanyAttachment(category: AttachmentCategory, documentId: string, signal?: AbortSignal): Promise<AttachmentDownload> {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(documentId)) throw new Error('신청 기록을 다시 선택해 주세요.');
   const scope = attachmentSessionKey();
+
+  // Phase 2: Attempt short-lived GCS V4 Signed Read URL direct download
+  const signed = await request<SignedDownloadResponse>(
+    'downloadCompanyAttachment',
+    new URLSearchParams({ category, documentId, mode: 'signed-url' }),
+    { method: 'GET' },
+    response => response.json() as Promise<SignedDownloadResponse>,
+    signal,
+  );
+
+  if (
+    signed.mode === 'signed-url' &&
+    typeof signed.url === 'string' &&
+    isTrustedSignedStorageUrl(signed.url)
+  ) {
+    try {
+      const directRes = await fetch(signed.url, {
+        method: 'GET',
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        signal,
+      });
+      if (directRes.ok) {
+        if (Number(directRes.headers.get('Content-Length') || 0) > maxBytes) {
+          throw new Error('첨부파일은 10MB 이하여야 합니다.');
+        }
+        const blob = await directRes.blob();
+        if (scope !== attachmentSessionKey()) {
+          throw new Error('로그인 또는 소속 정보가 변경되었습니다. 다시 시도해 주세요.');
+        }
+        const mimeType = (blob.type || signed.contentType || '').split(';')[0];
+        if (!blob.size || blob.size > maxBytes || !allowedTypes.includes(mimeType)) {
+          throw new Error('첨부파일의 형식 또는 크기를 확인하지 못했습니다.');
+        }
+        return { blob, name: filename(signed.name || '첨부파일') };
+      }
+    } catch (directError) {
+      if (signal?.aborted) throw directError;
+      if (directError instanceof Error && directError.message.includes('로그인 또는 소속 정보가 변경')) {
+        throw directError;
+      }
+      // Fall back seamlessly to authenticated proxy download
+    }
+  }
+
+  // Fallback: authenticated Cloud Functions proxy download
   const { blob, disposition } = await request('downloadCompanyAttachment', new URLSearchParams({ category, documentId }), { method: 'GET' }, async response => {
     if (Number(response.headers.get('Content-Length') || 0) > maxBytes) throw new Error('첨부파일은 10MB 이하여야 합니다.');
     return { blob: await response.blob(), disposition: response.headers.get('Content-Disposition') || '' };
@@ -92,7 +258,9 @@ export async function downloadCompanyAttachment(category: AttachmentCategory, do
   return { blob, name: filename(name) };
 }
 
-export async function uploadDraftingAttachment(file: File, context: { requestId?: string; documentId?: string; revision?: number }, signal?: AbortSignal): Promise<DraftingAttachment> {
+export async function uploadDraftingAttachment(rawFile: File, context: { requestId?: string; documentId?: string; revision?: number }, signal?: AbortSignal): Promise<DraftingAttachment> {
+  validateDraftingFile(rawFile);
+  const file = await optimizeAttachmentImage(rawFile);
   validateDraftingFile(file);
   const query = new URLSearchParams({ category: 'drafting' });
   if (context.documentId) {
@@ -120,6 +288,6 @@ export async function downloadDraftingAttachment(input: { documentId: string; re
   if (!blob.size || blob.size > maxBytes || !allowedTypes.includes(blob.type.split(';')[0])) throw new Error('첨부자료의 형식 또는 크기를 확인하지 못했습니다.');
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
   let name = /filename="([^"]+)"/i.exec(disposition)?.[1] || '첨부자료';
-  if (encoded) { try { name = decodeURIComponent(encoded); } catch { /* Keep a safe fallback. */ } }
+  if (encoded) { try { name = decodeURIComponent(encoded); } catch { /* Keep the safe fallback. */ } }
   return { blob, name: filename(name) };
 }
